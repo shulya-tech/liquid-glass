@@ -19,6 +19,7 @@ let stageCtx = null;
 let domCacheCanvas = null;
 let domCacheCtx = null;
 let domCacheDirty = true;
+let domCacheHasContent = false;
 
 // Per-z-index WebGL canvas layers: Map<number, { canvas: HTMLCanvasElement, renderer: WebGLGlassRenderer }>
 const zLayers = new Map();
@@ -65,9 +66,9 @@ function ensureStageBuffers(customDpr = 0) {
 
   if (!stageCanvas) {
     stageCanvas = document.createElement('canvas');
-    stageCtx = stageCanvas.getContext('2d', { willReadFrequently: true });
+    stageCtx = stageCanvas.getContext('2d', { alpha: true });
     domCacheCanvas = document.createElement('canvas');
-    domCacheCtx = domCacheCanvas.getContext('2d', { willReadFrequently: true });
+    domCacheCtx = domCacheCanvas.getContext('2d', { alpha: true });
   }
 
   if (stageCanvas.width !== bufW || stageCanvas.height !== bufH) {
@@ -163,7 +164,7 @@ function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0, clust
   const effMaxY = scanMaxY > 0 ? scanMaxY : vh + 40;
 
   if (domCacheDirty || !domCacheCanvas) {
-    renderDomSurfacesToCache(
+    const painted = renderDomSurfacesToCache(
       domCacheCanvas,
       domCacheCtx,
       controllerRegistry,
@@ -176,14 +177,8 @@ function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0, clust
       effMaxY,
       clusterBoxes
     );
+    domCacheHasContent = painted > 0;
     domCacheDirty = false;
-  }
-
-  stageCtx.clearRect(0, 0, bw, bh);
-  const bodyBg = getBodyBg();
-  if (bodyBg && bodyBg !== 'transparent') {
-    stageCtx.fillStyle = bodyBg;
-    stageCtx.fillRect(0, 0, bw, bh);
   }
 
   if (!cachedUserBgCanvas || !cachedUserBgCanvas.isConnected) {
@@ -206,6 +201,24 @@ function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0, clust
     }
   }
 
+  // Fast path: if no DOM elements intersect the active glass clusters and a full-viewport
+  // user background canvas exists, upload that canvas directly to WebGL (zero 2D copy!).
+  if (
+    !domCacheHasContent &&
+    cachedUserBgCanvas &&
+    cachedUserBgCanvas.width === bw &&
+    cachedUserBgCanvas.height === bh
+  ) {
+    return cachedUserBgCanvas;
+  }
+
+  stageCtx.clearRect(0, 0, bw, bh);
+  const bodyBg = getBodyBg();
+  if (bodyBg && bodyBg !== 'transparent') {
+    stageCtx.fillStyle = bodyBg;
+    stageCtx.fillRect(0, 0, bw, bh);
+  }
+
   if (cachedUserBgCanvas && cachedUserBgCanvas.width > 0 && cachedUserBgCanvas.height > 0) {
     try {
       const cr = cachedUserBgCanvas.getBoundingClientRect();
@@ -223,9 +236,10 @@ function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0, clust
     }
   }
 
-  if (domCacheCanvas) {
+  if (domCacheHasContent && domCacheCanvas) {
     stageCtx.drawImage(domCacheCanvas, 0, 0);
   }
+  return stageCanvas;
 }
 
 function renderAllActiveLenses() {
@@ -470,10 +484,19 @@ function renderAllActiveLenses() {
     }
   }
 
+  let activeSourceCanvas = stageCanvas;
   const needsCapture = stageDirty || !stageCanvas || !stageCtx || anyMissingTex;
   if (needsCapture) {
-    captureViewportStage(activeDpr, scanMinY, scanMaxY, activeClusterBoxes);
+    activeSourceCanvas = captureViewportStage(activeDpr, scanMinY, scanMaxY, activeClusterBoxes) || stageCanvas;
     stageDirty = false;
+  } else if (
+    !domCacheHasContent &&
+    cachedUserBgCanvas &&
+    cachedUserBgCanvas.isConnected &&
+    cachedUserBgCanvas.width === bufW &&
+    cachedUserBgCanvas.height === bufH
+  ) {
+    activeSourceCanvas = cachedUserBgCanvas;
   }
 
   // Hide layers with no active clusters in this frame
@@ -495,7 +518,7 @@ function renderAllActiveLenses() {
     }
     const primaryOpts = zClusters[0].options;
     layer.renderer.render({
-      sourceCanvas: stageCanvas,
+      sourceCanvas: activeSourceCanvas,
       clusters: zClusters,
       options: {
         ...primaryOpts,
@@ -540,6 +563,11 @@ exports.redrawStageNow = function redrawStageNow(dirty = false) {
 function isNearActiveCluster(target) {
   if (!target || typeof target.getBoundingClientRect !== 'function') return false;
   if (activeClusterBoxes.length === 0) return false;
+  for (const ctrl of controllerRegistry) {
+    if (ctrl.element === target || (ctrl.element && ctrl.element.contains(target))) {
+      return false;
+    }
+  }
   const r = target.getBoundingClientRect();
   for (let i = 0; i < activeClusterBoxes.length; i++) {
     const b = activeClusterBoxes[i];

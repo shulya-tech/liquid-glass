@@ -369,6 +369,7 @@ exports.paintDomSurfaces = function paintDomSurfaces(
 
   const range = typeof document.createRange === 'function' ? document.createRange() : null;
   const allEls = document.body.querySelectorAll('*');
+  let paintedCount = 0;
 
   for (let i = 0; i < allEls.length; i++) {
     const el = allEls[i];
@@ -419,19 +420,23 @@ exports.paintDomSurfaces = function paintDomSurfaces(
       if (hasBg) {
         ctx.fillStyle = bgGrad || compBg;
         ctx.fill();
+        paintedCount++;
       }
       if (hasBorder) {
         ctx.lineWidth = bWidth;
         ctx.strokeStyle = bColor;
         ctx.stroke();
+        paintedCount++;
       }
     }
 
     // 2. Media & vector elements
     if (tag === 'IMG') {
       drawImageElement(ctx, el, r, style);
+      paintedCount++;
     } else if (tag.toLowerCase() === 'svg') {
       drawSvgElement(ctx, el, r, style);
+      paintedCount++;
     } else if (tag === 'INPUT' || tag === 'TEXTAREA') {
       const textToShow = el.value || el.placeholder || '';
       if (textToShow.trim().length > 0) {
@@ -474,6 +479,7 @@ exports.paintDomSurfaces = function paintDomSurfaces(
           const lr = line.rect;
           if (lr.bottom < minY || lr.top > maxY) continue;
           ctx.fillText(line.text, lr.left, lr.top);
+          paintedCount++;
           if (hasUnderline) {
             ctx.save();
             ctx.strokeStyle = ctx.fillStyle;
@@ -493,6 +499,7 @@ exports.paintDomSurfaces = function paintDomSurfaces(
   }
 
   ctx.restore();
+  return paintedCount;
 }
 
 exports.renderDomSurfacesToCache = function renderDomSurfacesToCache(
@@ -508,9 +515,9 @@ exports.renderDomSurfacesToCache = function renderDomSurfacesToCache(
   scanMaxY = 0,
   clusterBoxes = null
 ) {
-  if (!domCacheCanvas || !domCacheCtx) return;
+  if (!domCacheCanvas || !domCacheCtx) return 0;
   const effMaxY = scanMaxY > 0 ? scanMaxY : vh + 40;
-  paintDomSurfaces(
+  return paintDomSurfaces(
     domCacheCtx,
     dpr,
     vw,

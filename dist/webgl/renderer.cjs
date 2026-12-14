@@ -20,8 +20,7 @@ const WebGLGlassRenderer = exports.WebGLGlassRenderer = class WebGLGlassRenderer
       stencil: false,
       preserveDrawingBuffer: false,
       premultipliedAlpha: true,
-      powerPreference: 'high-performance',
-      desynchronized: true
+      powerPreference: 'high-performance'
     };
 
     this.gl =

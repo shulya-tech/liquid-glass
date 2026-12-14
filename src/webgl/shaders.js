@@ -129,33 +129,30 @@ vec3 evalElementGrad(vec2 p, vec4 rect, float rad, float isCircle) {
   return vec3(dist, g);
 }
 
-// Scalar LogSumExp scene distance (used for drop shadow)
+// Scalar streaming LogSumExp scene distance (zero local arrays, used for drop shadow)
 float mapSceneDist(vec2 p) {
   int count = int(u_count + 0.5);
   if (count <= 0) return 9999.0;
+  float dMin = evalElementDist(p, u_rects[0], u_params[0].x, u_params[0].y);
   if (u_hasFusedElements < 0.5 || count == 1 || u_fusionSpan <= 0.001) {
-    float dMin = 9999.0;
-    for (int i = 0; i < MAX_ELEMENTS; i++) {
+    for (int i = 1; i < MAX_ELEMENTS; i++) {
       if (i >= count) break;
       dMin = min(dMin, evalElementDist(p, u_rects[i], u_params[i].x, u_params[i].y));
     }
     return dMin;
   }
 
-  float dists[MAX_ELEMENTS];
-  float dMin = 9999.0;
-  for (int i = 0; i < MAX_ELEMENTS; i++) {
+  float h = max(u_fusionSpan * 0.36, 0.001);
+  float sumW = 1.0;
+  for (int i = 1; i < MAX_ELEMENTS; i++) {
     if (i >= count) break;
     float d = evalElementDist(p, u_rects[i], u_params[i].x, u_params[i].y);
-    dists[i] = d;
-    dMin = min(dMin, d);
-  }
-
-  float h = max(u_fusionSpan * 0.36, 0.001);
-  float sumW = 0.0;
-  for (int i = 0; i < MAX_ELEMENTS; i++) {
-    if (i >= count) break;
-    sumW += exp(-clamp((dists[i] - dMin) / h, 0.0, 24.0));
+    if (d < dMin) {
+      sumW = sumW * exp(-clamp((dMin - d) / h, 0.0, 24.0)) + 1.0;
+      dMin = d;
+    } else {
+      sumW += exp(-clamp((d - dMin) / h, 0.0, 24.0));
+    }
   }
   return dMin - h * log(max(sumW, 1e-6));
 }
@@ -191,42 +188,42 @@ void main() {
     return;
   }
 
-  float d = 9999.0;
-  vec2 grad = vec2(0.0);
+  vec3 first = evalElementGrad(p, u_rects[0], u_params[0].x, u_params[0].y);
+  float d = first.x;
+  vec2 grad = first.yz;
   vec4 tint = u_tints[0];
 
   if (u_hasFusedElements < 0.5 || count == 1 || u_fusionSpan <= 0.001) {
-    vec3 best = evalElementGrad(p, u_rects[0], u_params[0].x, u_params[0].y);
     for (int i = 1; i < MAX_ELEMENTS; i++) {
       if (i >= count) break;
       vec3 cur = evalElementGrad(p, u_rects[i], u_params[i].x, u_params[i].y);
-      if (cur.x < best.x) {
-        best = cur;
+      if (cur.x < d) {
+        d = cur.x;
+        grad = cur.yz;
         tint = u_tints[i];
       }
     }
-    d = best.x;
-    grad = best.yz;
   } else {
-    vec3 dg[MAX_ELEMENTS];
-    float dMin = 9999.0;
-    for (int i = 0; i < MAX_ELEMENTS; i++) {
+    float h = max(u_fusionSpan * 0.36, 0.001);
+    float dMin = first.x;
+    float sumW = 1.0;
+    vec2 sumGrad = first.yz;
+    vec4 sumTint = u_tints[0];
+    for (int i = 1; i < MAX_ELEMENTS; i++) {
       if (i >= count) break;
       vec3 cur = evalElementGrad(p, u_rects[i], u_params[i].x, u_params[i].y);
-      dg[i] = cur;
-      dMin = min(dMin, cur.x);
-    }
-
-    float h = max(u_fusionSpan * 0.36, 0.001);
-    float sumW = 0.0;
-    vec2 sumGrad = vec2(0.0);
-    vec4 sumTint = vec4(0.0);
-    for (int i = 0; i < MAX_ELEMENTS; i++) {
-      if (i >= count) break;
-      float w = exp(-clamp((dg[i].x - dMin) / h, 0.0, 24.0));
-      sumW += w;
-      sumGrad += w * dg[i].yz;
-      sumTint += w * u_tints[i];
+      if (cur.x < dMin) {
+        float scale = exp(-clamp((dMin - cur.x) / h, 0.0, 24.0));
+        sumW = sumW * scale + 1.0;
+        sumGrad = sumGrad * scale + cur.yz;
+        sumTint = sumTint * scale + u_tints[i];
+        dMin = cur.x;
+      } else {
+        float w = exp(-clamp((cur.x - dMin) / h, 0.0, 24.0));
+        sumW += w;
+        sumGrad += w * cur.yz;
+        sumTint += w * u_tints[i];
+      }
     }
     float invW = 1.0 / max(sumW, 1e-6);
     d = dMin - h * log(max(sumW, 1e-6));
