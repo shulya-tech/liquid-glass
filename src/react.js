@@ -107,6 +107,8 @@ export const LiquidGlass = forwardRef(function LiquidGlass(
 
 export {
   LiquidGlassController,
+  createLiquidGlass,
+  autoMount,
   OPTICAL_DEFAULTS,
   OPTICAL_LIMITS,
   scheduleStageRedraw,

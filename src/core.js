@@ -28,7 +28,8 @@ export {
 
 export {
   LiquidGlassController,
-  createLiquidGlass
+  createLiquidGlass,
+  autoMount
 } from './core/controller.js';
 
 export {

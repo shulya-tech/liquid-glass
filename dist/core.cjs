@@ -20,6 +20,7 @@ exports.renderFusedCluster = require('./canvas2d/cluster.cjs').renderFusedCluste
 
 exports.LiquidGlassController = require('./core/controller.cjs').LiquidGlassController;
 exports.createLiquidGlass = require('./core/controller.cjs').createLiquidGlass;
+exports.autoMount = require('./core/controller.cjs').autoMount;
 
 exports.scheduleStageRedraw = require('./core/stage.cjs').scheduleStageRedraw;
 exports.redrawStageNow = require('./core/stage.cjs').redrawStageNow;

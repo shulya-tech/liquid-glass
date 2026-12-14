@@ -331,3 +331,105 @@ exports.createLiquidGlass = function createLiquidGlass(target, options = {}) {
   const el = typeof target === 'string' ? document.querySelector(target) : target;
   return new LiquidGlassController(el, options);
 }
+
+function readAttrOptions(el, defaults = {}) {
+  const opts = { ...defaults };
+  const map = {
+    'data-lg-rim': 'rim',
+    'data-lg-ior': 'ior',
+    'data-lg-height': 'height',
+    'data-lg-frosted': 'frosted',
+    'data-lg-fusion-distance': 'fusionDistance',
+    'data-lg-z-index': 'zIndex',
+    'data-lg-dpr': 'dpr'
+  };
+  for (const attr in map) {
+    const val = el.getAttribute(attr);
+    if (val !== null && val !== '') {
+      const num = parseFloat(val);
+      if (!Number.isNaN(num)) opts[map[attr]] = num;
+    }
+  }
+  const enabledAttr = el.getAttribute('data-lg-enabled');
+  if (enabledAttr === 'false') opts.enabled = false;
+  else if (enabledAttr === 'true') opts.enabled = true;
+  return opts;
+}
+
+/**
+ * Automatically attaches LiquidGlassController to all existing and future
+ * DOM elements matching the selector (default: '[data-liquid-glass], .liquid-glass').
+ * Returns a cleanup function that disconnects the observer and destroys mounted controllers.
+ *
+ * @param {string | Object} [selectorOrOptions]
+ * @param {Object} [defaultOptions]
+ * @returns {() => void}
+ */
+exports.autoMount = function autoMount(selectorOrOptions = '[data-liquid-glass], .liquid-glass', defaultOptions = {}) {
+  if (typeof document === 'undefined') return () => {};
+  const selector =
+    typeof selectorOrOptions === 'string'
+      ? selectorOrOptions
+      : selectorOrOptions.selector || '[data-liquid-glass], .liquid-glass';
+  const baseOpts =
+    typeof selectorOrOptions === 'object' && selectorOrOptions !== null
+      ? selectorOrOptions
+      : defaultOptions;
+
+  const mounted = new Set();
+
+  const attachEl = (el) => {
+    if (!el || el.nodeType !== 1 || el._lgController) return;
+    const ctrl = new LiquidGlassController(el, readAttrOptions(el, baseOpts));
+    mounted.add(ctrl);
+  };
+
+  const detachTree = (node) => {
+    if (!node || node.nodeType !== 1) return;
+    if (node._lgController && mounted.has(node._lgController)) {
+      mounted.delete(node._lgController);
+      node._lgController.destroy();
+    }
+    if (node.querySelectorAll) {
+      const children = node.querySelectorAll(selector);
+      for (let i = 0; i < children.length; i++) {
+        const c = children[i];
+        if (c._lgController && mounted.has(c._lgController)) {
+          mounted.delete(c._lgController);
+          c._lgController.destroy();
+        }
+      }
+    }
+  };
+
+  const initial = document.querySelectorAll(selector);
+  for (let i = 0; i < initial.length; i++) attachEl(initial[i]);
+
+  let mo = null;
+  if (typeof MutationObserver !== 'undefined' && document.body) {
+    mo = new MutationObserver((mutations) => {
+      for (let m = 0; m < mutations.length; m++) {
+        const mut = mutations[m];
+        for (let i = 0; i < mut.addedNodes.length; i++) {
+          const node = mut.addedNodes[i];
+          if (node.nodeType !== 1) continue;
+          if (node.matches && node.matches(selector)) attachEl(node);
+          if (node.querySelectorAll) {
+            const sub = node.querySelectorAll(selector);
+            for (let j = 0; j < sub.length; j++) attachEl(sub[j]);
+          }
+        }
+        for (let i = 0; i < mut.removedNodes.length; i++) {
+          detachTree(mut.removedNodes[i]);
+        }
+      }
+    });
+    mo.observe(document.body, { childList: true, subtree: true });
+  }
+
+  return () => {
+    if (mo) mo.disconnect();
+    for (const ctrl of mounted) ctrl.destroy();
+    mounted.clear();
+  };
+}

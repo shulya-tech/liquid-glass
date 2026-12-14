@@ -1,50 +1,56 @@
 /**
  * Stage Compositor & Island Cluster Manager
- * Hardware-accelerated Screen-Space WebGL only.
- * Restricts GPU rendering strictly to active and fused element cluster regions.
+ * Hardware-accelerated Screen-Space WebGL with per-z-index layering.
+ * Restricts DOM capture and GPU rendering strictly to active cluster regions.
  */
 
 const { DEFAULT_FUSION_DISTANCE } = require('./options.cjs');
 const { getDevicePixelRatio,
   hasLiveBackgroundCanvas,
-  areRectsTouching,
   getRectDistance } = require('./dom.cjs');
 const { renderDomSurfacesToCache } = require('./dom-cache.cjs');
 const { renderIsolatedController } = require('../canvas2d/isolated.cjs');
 const { WebGLGlassRenderer } = require('../webgl/renderer.cjs');
-const { DEFAULT_SHADOW } = require('./controller.cjs');
 
 const controllerRegistry = exports.controllerRegistry = new Set();
 
 let stageCanvas = null;
 let stageCtx = null;
-let blurCanvas = null;
-let blurCtx = null;
-let lastFrostedRadius = -1;
 let domCacheCanvas = null;
 let domCacheCtx = null;
 let domCacheDirty = true;
-let webglCanvas = null;
-let webglRenderer = null;
-let activeClusterTier = 0;
+
+// Per-z-index WebGL canvas layers: Map<number, { canvas: HTMLCanvasElement, renderer: WebGLGlassRenderer }>
+const zLayers = new Map();
 let activeFusedPairs = new Set();
+let activeClusterBoxes = [];
 let rafScheduled = false;
 let rafId = 0;
 let listenersAttached = false;
 let stageDirty = true;
 
+// Animation repaint window for hover / blur / CSS transitions / animations near glass clusters
+let activeTransitionCount = 0;
+let animationWindowUntil = 0;
+
 let cachedBodyBg = '';
-let cachedBodyBgClean = '#040814';
+let cachedBodyBgClean = '';
 let cachedDirectBgCanvas = null;
 let cachedDirectBgCheckedAt = 0;
 
 function getBodyBg() {
   if (cachedBodyBg) return cachedBodyBgClean;
-  if (typeof document === 'undefined') return '#040814';
+  if (typeof document === 'undefined') return 'transparent';
   const bodyBg = window.getComputedStyle(document.body).backgroundColor;
-  cachedBodyBg = bodyBg || 'transparent';
-  cachedBodyBgClean =
-    bodyBg && bodyBg !== 'transparent' && bodyBg !== 'rgba(0, 0, 0, 0)' ? bodyBg : '#040814';
+  const isTransparent = (c) => !c || c === 'transparent' || c === 'rgba(0, 0, 0, 0)';
+  if (!isTransparent(bodyBg)) {
+    cachedBodyBg = bodyBg;
+    cachedBodyBgClean = bodyBg;
+    return cachedBodyBgClean;
+  }
+  const htmlBg = window.getComputedStyle(document.documentElement).backgroundColor;
+  cachedBodyBg = isTransparent(htmlBg) ? 'transparent' : htmlBg;
+  cachedBodyBgClean = cachedBodyBg;
   return cachedBodyBgClean;
 }
 
@@ -72,62 +78,25 @@ function ensureStageBuffers(customDpr = 0) {
       domCacheCanvas.height = bufH;
       domCacheDirty = true;
     }
-    if (blurCanvas) {
-      blurCanvas.width = bufW;
-      blurCanvas.height = bufH;
-      lastFrostedRadius = -1;
-    }
     stageDirty = true;
   }
-
-  // Pre-warm WebGL renderer immediately on stage initialization (eliminates first-touch prolag!)
-  ensureWebGLRenderer(bufW, bufH);
 
   return true;
 }
 
-/**
- * WebGL is always active. Kept for API compatibility.
- */
 exports.setUseWebGL = function setUseWebGL() {
   scheduleStageRedraw();
 }
 
-/**
- * Returns true if WebGL renderer is active.
- */
 exports.isWebGLActive = function isWebGLActive() {
-  return webglRenderer !== null;
+  for (const layer of zLayers.values()) {
+    if (layer.renderer) return true;
+  }
+  return false;
 }
 
-/**
- * Tier selection with hysteresis: prevents constant GPU buffer recreation on drag.
- * 512 covers up to 450px; 1024 covers 280–920px; 2048 covers above 720px.
- */
-function getTierSizeWithHysteresis(currentTier, maxDim) {
-  if (currentTier === 0) {
-    if (maxDim <= 450) return 512;
-    if (maxDim <= 920) return 1024;
-    return 2048;
-  }
-  if (currentTier === 512) {
-    if (maxDim > 450) return 1024;
-    return 512;
-  }
-  if (currentTier === 1024) {
-    if (maxDim > 920) return 2048;
-    if (maxDim < 280) return 512;
-    return 1024;
-  }
-  if (currentTier === 2048) {
-    if (maxDim < 720) return 1024;
-    return 2048;
-  }
-  return 1024;
-}
-
-function ensureWebGLRenderer(bufW = 1024, bufH = 1024) {
-  if (typeof document === 'undefined') return false;
+function ensureZLayer(zIndex, bufW, bufH) {
+  if (typeof document === 'undefined') return null;
 
   const docEl = document.documentElement;
   const vw = window.innerWidth || (docEl ? docEl.clientWidth : 1024);
@@ -136,7 +105,8 @@ function ensureWebGLRenderer(bufW = 1024, bufH = 1024) {
   const w = bufW || Math.max(1, Math.round(vw * sysDpr));
   const h = bufH || Math.max(1, Math.round(vh * sysDpr));
 
-  if (!webglCanvas) {
+  let layer = zLayers.get(zIndex);
+  if (!layer) {
     const canvas = document.createElement('canvas');
     canvas.className = 'lg-cluster-webgl-canvas';
     canvas.setAttribute('aria-hidden', 'true');
@@ -149,46 +119,41 @@ function ensureWebGLRenderer(bufW = 1024, bufH = 1024) {
       pointer-events: none;
       display: block;
       visibility: hidden;
-      z-index: 20;
+      z-index: ${zIndex};
     `;
     canvas.width = w;
     canvas.height = h;
     document.body.appendChild(canvas);
-    webglCanvas = canvas;
+
+    let renderer = null;
+    try {
+      renderer = new WebGLGlassRenderer(canvas);
+    } catch (err) {
+      console.warn('[LiquidGlass] WebGL initialization failed:', err);
+      if (canvas.parentNode) canvas.parentNode.removeChild(canvas);
+      return null;
+    }
+
+    layer = { canvas, renderer };
+    zLayers.set(zIndex, layer);
   }
 
-  if (webglCanvas.width !== w || webglCanvas.height !== h) {
-    webglCanvas.width = w;
-    webglCanvas.height = h;
+  const { canvas } = layer;
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
   }
   const cssW = `${vw}px`;
   const cssH = `${vh}px`;
-  if (webglCanvas.style.width !== cssW) {
-    webglCanvas.style.width = cssW;
-  }
-  if (webglCanvas.style.height !== cssH) {
-    webglCanvas.style.height = cssH;
-  }
+  if (canvas.style.width !== cssW) canvas.style.width = cssW;
+  if (canvas.style.height !== cssH) canvas.style.height = cssH;
 
-  if (!webglRenderer) {
-    try {
-      webglRenderer = new WebGLGlassRenderer(webglCanvas);
-    } catch (err) {
-      console.warn('[LiquidGlass] WebGL initialization failed:', err);
-      return false;
-    }
-  }
-
-  return true;
+  return layer;
 }
 
 let cachedUserBgCanvas = null;
 
-/**
- * Captures the entire live viewport background into stageCanvas
- * so glass lenses can refract any location with zero black cutoff edges.
- */
-function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0) {
+function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0, clusterBoxes = null) {
   if (!ensureStageBuffers(customDpr)) return;
   const dpr = getDevicePixelRatio(customDpr);
   const bw = stageCanvas.width;
@@ -197,7 +162,6 @@ function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0) {
   const vh = Math.round(bh / dpr);
   const effMaxY = scanMaxY > 0 ? scanMaxY : vh + 40;
 
-  // 1. Re-render DOM overlay cards and text when dirty
   if (domCacheDirty || !domCacheCanvas) {
     renderDomSurfacesToCache(
       domCacheCanvas,
@@ -209,16 +173,19 @@ function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0) {
       bw,
       bh,
       scanMinY,
-      effMaxY
+      effMaxY,
+      clusterBoxes
     );
     domCacheDirty = false;
   }
 
-  // 2. Base page background (cached light/dark body background)
-  stageCtx.fillStyle = getBodyBg();
-  stageCtx.fillRect(0, 0, bw, bh);
+  stageCtx.clearRect(0, 0, bw, bh);
+  const bodyBg = getBodyBg();
+  if (bodyBg && bodyBg !== 'transparent') {
+    stageCtx.fillStyle = bodyBg;
+    stageCtx.fillRect(0, 0, bw, bh);
+  }
 
-  // 3. Copy any genuine user/page background canvas using physical buffer pixels (exclude all LiquidGlass canvases)
   if (!cachedUserBgCanvas || !cachedUserBgCanvas.isConnected) {
     cachedUserBgCanvas = null;
     const allCanvases = document.querySelectorAll('canvas');
@@ -226,9 +193,7 @@ function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0) {
       const c = allCanvases[i];
       if (
         c === stageCanvas ||
-        c === blurCanvas ||
         c === domCacheCanvas ||
-        c === webglCanvas ||
         (c.className && String(c.className).includes('lg-')) ||
         c.getAttribute('data-lg-ignore') === 'true'
       ) {
@@ -254,11 +219,10 @@ function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0) {
         );
       }
     } catch {
-      // Ignore cross-origin canvas if any
+      // Ignore cross-origin canvas
     }
   }
 
-  // 4. Composite cached DOM elements (cards, text, buttons)
   if (domCacheCanvas) {
     stageCtx.drawImage(domCacheCanvas, 0, 0);
   }
@@ -266,7 +230,21 @@ function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0) {
 
 function renderAllActiveLenses() {
   rafScheduled = false;
-  if (typeof document === 'undefined' || controllerRegistry.size === 0) return;
+  if (typeof document === 'undefined' || controllerRegistry.size === 0) {
+    for (const layer of zLayers.values()) {
+      if (layer.canvas.style.visibility !== 'hidden') {
+        layer.canvas.style.visibility = 'hidden';
+      }
+    }
+    return;
+  }
+
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const inAnimWindow = activeTransitionCount > 0 || now < animationWindowUntil;
+  if (inAnimWindow) {
+    domCacheDirty = true;
+    stageDirty = true;
+  }
 
   const vw = window.innerWidth;
   const vh = window.innerHeight;
@@ -281,7 +259,6 @@ function renderAllActiveLenses() {
     }
     const r = ctrl.getRect ? ctrl.getRect() : ctrl.element.getBoundingClientRect();
     if (!r || r.width <= 4 || r.height <= 4) continue;
-    // Keep off-screen fusion anchors in active list when fusion distance is configured
     const margin = (ctrl.options.fusionDistance ?? DEFAULT_FUSION_DISTANCE) > 0 ? DEFAULT_FUSION_DISTANCE : 0;
     if (
       r.bottom < -margin ||
@@ -301,8 +278,11 @@ function renderAllActiveLenses() {
   }
 
   if (visible.length === 0) {
-    if (webglCanvas && webglCanvas.style.visibility !== 'hidden') {
-      webglCanvas.style.visibility = 'hidden';
+    activeClusterBoxes = [];
+    for (const layer of zLayers.values()) {
+      if (layer.canvas.style.visibility !== 'hidden') {
+        layer.canvas.style.visibility = 'hidden';
+      }
     }
     return;
   }
@@ -311,8 +291,6 @@ function renderAllActiveLenses() {
   const bufW = Math.max(1, Math.round(vw * dpr));
   const bufH = Math.max(1, Math.round(vh * dpr));
 
-  // Disjoint-set clustering of visible elements:
-  // Elements that are touching/fusing are united into a single cluster ONLY if they share the exact same z-index!
   const nextFusedPairs = new Set();
   const n = visible.length;
   const parent = new Int32Array(n);
@@ -329,12 +307,11 @@ function renderAllActiveLenses() {
   }
 
   for (let i = 0; i < n; i++) {
-    const zI = visible[i].ctrl._cachedZIndex || 20;
+    const zI = visible[i].ctrl._cachedZIndex ?? 20;
     const threshI = visible[i].ctrl.options.fusionDistance ?? DEFAULT_FUSION_DISTANCE;
     if (threshI <= 0) continue;
     for (let j = i + 1; j < n; j++) {
-      const zJ = visible[j].ctrl._cachedZIndex || 20;
-      // STRICT: only elements with the exact same z-index can coalesce/fuse!
+      const zJ = visible[j].ctrl._cachedZIndex ?? 20;
       if (zI !== zJ) continue;
 
       const threshJ = visible[j].ctrl.options.fusionDistance ?? DEFAULT_FUSION_DISTANCE;
@@ -345,7 +322,6 @@ function renderAllActiveLenses() {
       const pairKey = idA < idB ? `${idA}:${idB}` : `${idB}:${idA}`;
 
       const wasFused = activeFusedPairs.has(pairKey);
-      // Hysteresis corridor (+16px): prevents rapid flipping/flickering at the threshold boundary
       const exitThresh = baseThresh + 16;
       const currentThresh = wasFused ? exitThresh : baseThresh;
 
@@ -367,37 +343,8 @@ function renderAllActiveLenses() {
   }
 
   const isolated = [];
-  const fusedGroups = [];
-
   for (const group of clusterGroups.values()) {
-    if (group.length === 1) {
-      isolated.push(group[0]);
-    } else {
-      fusedGroups.push(group);
-    }
-  }
-
-  let activeSourceCanvas = stageCanvas;
-  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  if (
-    !cachedDirectBgCanvas ||
-    !cachedDirectBgCanvas.isConnected ||
-    now - cachedDirectBgCheckedAt > 1000
-  ) {
-    cachedDirectBgCheckedAt = now;
-    const mainEl = typeof document !== 'undefined' ? document.querySelector('main, footer') : null;
-    if (!mainEl && typeof document !== 'undefined') {
-      const bgCanvases = document.querySelectorAll(
-        'canvas:not(.lg-lens-canvas):not(.lg-cluster-canvas):not(.lg-cluster-webgl-canvas):not(.lg-webgl-canvas)'
-      );
-      if (bgCanvases.length === 1) {
-        cachedDirectBgCanvas = bgCanvases[0];
-      } else {
-        cachedDirectBgCanvas = null;
-      }
-    } else {
-      cachedDirectBgCanvas = null;
-    }
+    if (group.length === 1) isolated.push(group[0]);
   }
 
   ensureStageBuffers(activeDpr);
@@ -412,13 +359,6 @@ function renderAllActiveLenses() {
   const scanMinY = Math.max(-40, Math.floor(minLensY - 40));
   const scanMaxY = Math.min(vh + 40, Math.ceil(maxLensY + 40));
 
-  const needsCapture = stageDirty || !stageCanvas || !stageCtx || (webglRenderer && !webglRenderer.hasSourceTex);
-  if (needsCapture) {
-    captureViewportStage(activeDpr, scanMinY, scanMaxY);
-    stageDirty = false;
-  }
-
-  // 1. Ensure all elements have DOM CSS box-shadow disabled and clear 2D canvases
   for (let i = 0; i < n; i++) {
     const item = visible[i];
     item.ctrl._fused = true;
@@ -433,23 +373,8 @@ function renderAllActiveLenses() {
     }
   }
 
-  // 2. 100% Unified WebGL SDF Rendering for all elements and fused clusters
-  if (!ensureWebGLRenderer(bufW, bufH)) {
-    // Fallback to 2D canvas if WebGL context creation failed
-    for (let i = 0; i < isolated.length; i++) {
-      const { ctrl, rect } = isolated[i];
-      if (ctrl._canvas) ctrl._canvas.style.visibility = 'visible';
-      renderIsolatedController(ctrl, rect, { stageCtx, blurCtx: stageCtx });
-    }
-    return;
-  }
-
-  if (webglCanvas.style.visibility !== 'visible') {
-    webglCanvas.style.visibility = 'visible';
-  }
-
-  const clusters = [];
-  let primaryOptions = visible[0].ctrl.options;
+  const clustersByZ = new Map();
+  const nextClusterBoxes = [];
 
   for (const group of clusterGroups.values()) {
     let minCssX = Infinity,
@@ -459,13 +384,12 @@ function renderAllActiveLenses() {
     let maxRim = 16;
 
     for (let i = 0; i < group.length; i++) {
-      const item = group[i];
-      const r = item.rect;
+      const r = group[i].rect;
       if (r.left < minCssX) minCssX = r.left;
       if (r.top < minCssY) minCssY = r.top;
       if (r.right > maxCssX) maxCssX = r.right;
       if (r.bottom > maxCssY) maxCssY = r.bottom;
-      const rimVal = item.ctrl.options.rim;
+      const rimVal = group[i].ctrl.options.rim;
       if (typeof rimVal === 'number' && rimVal > maxRim) maxRim = rimVal;
     }
 
@@ -483,15 +407,20 @@ function renderAllActiveLenses() {
           }
         }
       }
-
-      const effectiveThresh = groupThresh;
-      const clampedDist = Math.max(0, Math.min(groupMinDist, effectiveThresh));
-      const tRamp = 1.0 - clampedDist / effectiveThresh;
+      const clampedDist = Math.max(0, Math.min(groupMinDist, groupThresh));
+      const tRamp = 1.0 - clampedDist / groupThresh;
       const bridgeRamp = tRamp * tRamp * (3.0 - 2.0 * tRamp);
       easedFusionSpan = Math.round(groupThresh * bridgeRamp);
     }
 
     const cssPad = Math.max(maxRim + 16, 52);
+    nextClusterBoxes.push({
+      left: minCssX - cssPad,
+      top: minCssY - cssPad,
+      right: maxCssX + cssPad,
+      bottom: maxCssY + cssPad
+    });
+
     const scissorX = Math.max(0, Math.floor((minCssX - cssPad) * dpr));
     const scissorY = Math.max(0, Math.floor(bufH - (maxCssY + cssPad) * dpr));
     const scissorW = Math.min(bufW - scissorX, Math.ceil((maxCssX - minCssX + 2 * cssPad) * dpr));
@@ -509,9 +438,12 @@ function renderAllActiveLenses() {
     }));
 
     const primaryCtrl = group[group.length - 1].ctrl;
-    primaryOptions = primaryCtrl.options;
+    const zIndex = primaryCtrl._cachedZIndex ?? 20;
 
-    clusters.push({
+    if (!clustersByZ.has(zIndex)) {
+      clustersByZ.set(zIndex, []);
+    }
+    clustersByZ.get(zIndex).push({
       elements,
       hasFused: group.length > 1,
       options: {
@@ -527,16 +459,64 @@ function renderAllActiveLenses() {
     });
   }
 
-  webglRenderer.render({
-    sourceCanvas: stageCanvas,
-    clusters,
-    options: {
-      ...primaryOptions,
-      frosted: maxFrosted
-    },
-    dpr,
-    sourceCanvasDirty: needsCapture
-  });
+  activeClusterBoxes = nextClusterBoxes;
+
+  let anyMissingTex = false;
+  for (const zIndex of clustersByZ.keys()) {
+    const layer = zLayers.get(zIndex);
+    if (!layer || !layer.renderer.hasSourceTex) {
+      anyMissingTex = true;
+      break;
+    }
+  }
+
+  const needsCapture = stageDirty || !stageCanvas || !stageCtx || anyMissingTex;
+  if (needsCapture) {
+    captureViewportStage(activeDpr, scanMinY, scanMaxY, activeClusterBoxes);
+    stageDirty = false;
+  }
+
+  // Hide layers with no active clusters in this frame
+  for (const [zIndex, layer] of zLayers.entries()) {
+    if (!clustersByZ.has(zIndex) && layer.canvas.style.visibility !== 'hidden') {
+      layer.canvas.style.visibility = 'hidden';
+    }
+  }
+
+  let webglFallbackNeeded = false;
+  for (const [zIndex, zClusters] of clustersByZ.entries()) {
+    const layer = ensureZLayer(zIndex, bufW, bufH);
+    if (!layer) {
+      webglFallbackNeeded = true;
+      continue;
+    }
+    if (layer.canvas.style.visibility !== 'visible') {
+      layer.canvas.style.visibility = 'visible';
+    }
+    const primaryOpts = zClusters[0].options;
+    layer.renderer.render({
+      sourceCanvas: stageCanvas,
+      clusters: zClusters,
+      options: {
+        ...primaryOpts,
+        frosted: maxFrosted
+      },
+      dpr,
+      sourceCanvasDirty: needsCapture
+    });
+  }
+
+  if (webglFallbackNeeded) {
+    for (let i = 0; i < isolated.length; i++) {
+      const { ctrl, rect } = isolated[i];
+      if (ctrl._canvas) ctrl._canvas.style.visibility = 'visible';
+      renderIsolatedController(ctrl, rect, { stageCtx, blurCtx: stageCtx });
+    }
+  }
+
+  if (inAnimWindow) {
+    scheduleStageRedraw(true);
+  }
 }
 
 exports.scheduleStageRedraw = function scheduleStageRedraw(dirty = false) {
@@ -557,11 +537,31 @@ exports.redrawStageNow = function redrawStageNow(dirty = false) {
   renderAllActiveLenses();
 }
 
+function isNearActiveCluster(target) {
+  if (!target || typeof target.getBoundingClientRect !== 'function') return false;
+  if (activeClusterBoxes.length === 0) return false;
+  const r = target.getBoundingClientRect();
+  for (let i = 0; i < activeClusterBoxes.length; i++) {
+    const b = activeClusterBoxes[i];
+    if (!(r.left > b.right || r.right < b.left || r.top > b.bottom || r.bottom < b.top)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function triggerAnimationWindow(durationMs = 400) {
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  animationWindowUntil = Math.max(animationWindowUntil, now + durationMs);
+  domCacheDirty = true;
+  stageDirty = true;
+  scheduleStageRedraw(true);
+}
+
 exports.attachGlobalStageListeners = function attachGlobalStageListeners() {
   if (listenersAttached || typeof window === 'undefined') return;
   listenersAttached = true;
 
-  // Immediate full preload of background stage on start and after assets load
   stageDirty = true;
   domCacheDirty = true;
   scheduleStageRedraw(true);
@@ -604,8 +604,36 @@ exports.attachGlobalStageListeners = function attachGlobalStageListeners() {
   window.addEventListener('scroll', onScroll, { passive: true });
   window.addEventListener('resize', onResize, { passive: true });
 
-  // Ambient continuous tick for live background canvases (e.g. ShulhinManifoldBackground)
-  // Ensures living particles in the header keep floating smoothly at the top of the page without freezing!
+  // Track hover, blur, CSS transitions & animations in elements near active glass clusters
+  const onPointerHover = (e) => {
+    if (controllerRegistry.size > 0 && isNearActiveCluster(e.target)) {
+      triggerAnimationWindow(350);
+    }
+  };
+  const onAnimStart = (e) => {
+    if (controllerRegistry.size > 0 && isNearActiveCluster(e.target)) {
+      activeTransitionCount++;
+      triggerAnimationWindow(450);
+    }
+  };
+  const onAnimEnd = (e) => {
+    if (activeTransitionCount > 0) {
+      activeTransitionCount = Math.max(0, activeTransitionCount - 1);
+    }
+    if (controllerRegistry.size > 0 && isNearActiveCluster(e.target)) {
+      triggerAnimationWindow(120);
+    }
+  };
+
+  document.addEventListener('pointerover', onPointerHover, { passive: true });
+  document.addEventListener('pointerout', onPointerHover, { passive: true });
+  document.addEventListener('transitionrun', onAnimStart, { passive: true });
+  document.addEventListener('transitionstart', onAnimStart, { passive: true });
+  document.addEventListener('transitionend', onAnimEnd, { passive: true });
+  document.addEventListener('transitioncancel', onAnimEnd, { passive: true });
+  document.addEventListener('animationstart', onAnimStart, { passive: true });
+  document.addEventListener('animationend', onAnimEnd, { passive: true });
+
   let lastAmbientTime = 0;
   const ambientTick = (timestamp) => {
     if (controllerRegistry.size > 0 && hasLiveBackgroundCanvas()) {

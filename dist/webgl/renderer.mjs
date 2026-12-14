@@ -7,7 +7,7 @@
  */
 
 import { DEFAULT_FUSION_DISTANCE } from '../core/options.mjs';
-import { VS_SOURCE, DOWNSAMPLE_FS, UPSAMPLE_FS, FS_SOURCE } from './shaders.mjs';
+import { VS_SOURCE, DOWNSAMPLE_FS, UPSAMPLE_FS, FS_SOURCE, MAX_CLUSTER_ELEMENTS } from './shaders.mjs';
 import { createProgram, createLutTextureData } from './gl-utils.mjs';
 
 export class WebGLGlassRenderer {
@@ -71,17 +71,13 @@ export class WebGLGlassRenderer {
     this.uUpsampleImage = gl.getUniformLocation(this.upsampleProgram, 'u_image');
     this.uUpsampleHalfPixel = gl.getUniformLocation(this.upsampleProgram, 'u_halfPixel');
 
-    // 8 Unrolled shape uniforms
-    this.shapeSlots = [];
-    for (let i = 0; i < 8; i++) {
-      this.shapeSlots.push({
-        rect: gl.getUniformLocation(this.program, `u_rect${i}`),
-        rad: gl.getUniformLocation(this.program, `u_rad${i}`),
-        tint: gl.getUniformLocation(this.program, `u_tint${i}`),
-        shape: gl.getUniformLocation(this.program, `u_shape${i}`),
-        fused: gl.getUniformLocation(this.program, `u_fused${i}`)
-      });
-    }
+    // Packed shape uniform arrays (24 elements max per cluster)
+    this.uRects = gl.getUniformLocation(this.program, 'u_rects');
+    this.uParams = gl.getUniformLocation(this.program, 'u_params');
+    this.uTints = gl.getUniformLocation(this.program, 'u_tints');
+    this._rectsBuf = new Float32Array(MAX_CLUSTER_ELEMENTS * 4);
+    this._paramsBuf = new Float32Array(MAX_CLUSTER_ELEMENTS * 4);
+    this._tintsBuf = new Float32Array(MAX_CLUSTER_ELEMENTS * 4);
 
     // Source background texture
     this.sourceTex = gl.createTexture();
@@ -471,43 +467,44 @@ export class WebGLGlassRenderer {
       gl.uniform1f(this.uHasFusedElements, cluster.hasFused ? 1.0 : 0.0);
 
       const cElements = cluster.elements || [];
-      const count = Math.min(8, cElements.length);
+      const count = Math.min(MAX_CLUSTER_ELEMENTS, cElements.length);
       gl.uniform1f(this.uCount, count);
 
-      for (let i = 0; i < 8; i++) {
-        const slot = this.shapeSlots[i];
-        if (i < count) {
-          const el = cElements[i];
-          const cx = (el.x + el.w * 0.5) * dpr;
-          const cy = (el.y + el.h * 0.5) * dpr;
-          const halfW = el.w * 0.5 * dpr;
-          const halfH = el.h * 0.5 * dpr;
-          const r = Math.min((el.borderRadius || 0) * dpr, halfW, halfH);
-          const isCircle =
-            el.shape === 'circle' ||
-            (Math.abs(halfW - halfH) < 1.0 && Math.abs(r - halfW) < 1.0);
+      this._rectsBuf.fill(0);
+      this._paramsBuf.fill(0);
+      this._tintsBuf.fill(0);
 
-          gl.uniform4f(slot.rect, cx, cy, halfW, halfH);
-          gl.uniform1f(slot.rad, r);
-          gl.uniform1f(slot.shape, isCircle ? 1.0 : 0.0);
-          gl.uniform1f(slot.fused, el.fused ? 1.0 : 0.0);
+      for (let i = 0; i < count; i++) {
+        const el = cElements[i];
+        const cx = (el.x + el.w * 0.5) * dpr;
+        const cy = (el.y + el.h * 0.5) * dpr;
+        const halfW = el.w * 0.5 * dpr;
+        const halfH = el.h * 0.5 * dpr;
+        const r = Math.min((el.borderRadius || 0) * dpr, halfW, halfH);
+        const isCircle =
+          el.shape === 'circle' ||
+          (Math.abs(halfW - halfH) < 1.0 && Math.abs(r - halfW) < 1.0);
 
-          const tint = el.tint || [255, 255, 255, 0.05];
-          gl.uniform4f(
-            slot.tint,
-            tint[0] / 255.0,
-            tint[1] / 255.0,
-            tint[2] / 255.0,
-            tint[3]
-          );
-        } else {
-          gl.uniform4f(slot.rect, 0, 0, 0, 0);
-          gl.uniform1f(slot.rad, 0);
-          gl.uniform1f(slot.shape, 0);
-          gl.uniform1f(slot.fused, 0.0);
-          gl.uniform4f(slot.tint, 0, 0, 0, 0);
-        }
+        const base = i * 4;
+        this._rectsBuf[base] = cx;
+        this._rectsBuf[base + 1] = cy;
+        this._rectsBuf[base + 2] = halfW;
+        this._rectsBuf[base + 3] = halfH;
+
+        this._paramsBuf[base] = r;
+        this._paramsBuf[base + 1] = isCircle ? 1.0 : 0.0;
+        this._paramsBuf[base + 2] = el.fused ? 1.0 : 0.0;
+
+        const tint = el.tint || [255, 255, 255, 0.05];
+        this._tintsBuf[base] = tint[0] / 255.0;
+        this._tintsBuf[base + 1] = tint[1] / 255.0;
+        this._tintsBuf[base + 2] = tint[2] / 255.0;
+        this._tintsBuf[base + 3] = tint[3];
       }
+
+      gl.uniform4fv(this.uRects, this._rectsBuf);
+      gl.uniform4fv(this.uParams, this._paramsBuf);
+      gl.uniform4fv(this.uTints, this._tintsBuf);
 
       this._drawQuad(this.program);
     }

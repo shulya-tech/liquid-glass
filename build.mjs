@@ -21,11 +21,48 @@ function getAllFiles(dir, baseDir = dir) {
   return results;
 }
 
+function minifyGlsl(glsl) {
+  const lines = glsl
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('\n')
+    .map((line) => line.replace(/\/\/.*$/, '').trim())
+    .filter(Boolean);
+
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.startsWith('#')) {
+      out.push('\n' + line + '\n');
+    } else {
+      out.push(line.replace(/\s*([=+\-*/<>!&|,;(){}[\]])\s*/g, '$1'));
+    }
+  }
+  return out.join(' ').replace(/\s*\n\s*/g, '\n').trim();
+}
+
+function transformProtectedSource(relPath, content) {
+  if (relPath === 'webgl/shaders.js' || relPath === 'webgl\\shaders.js') {
+    return content.replace(/`([\s\S]*?)`/g, (match, inner) => {
+      if (inner.includes('gl_Position') || inner.includes('gl_FragColor')) {
+        return '`' + minifyGlsl(inner) + '`';
+      }
+      return match;
+    });
+  }
+  if (relPath === 'tables.js') {
+    return content.replace(/\/\*[\s\S]*?\*\//g, (c) => (c.includes('#__PURE__') ? c : '')).trimStart();
+  }
+  return content;
+}
+
 const files = getAllFiles(srcDir);
 
 for (const relPath of files) {
   const relPathNoExt = relPath.replace(/\.js$/, '');
-  const rawContent = fs.readFileSync(path.join(srcDir, relPath), 'utf8');
+  const rawContent = transformProtectedSource(
+    relPath,
+    fs.readFileSync(path.join(srcDir, relPath), 'utf8')
+  );
 
   // Convert relative imports from .js to .mjs for ESM
   const esmContent = rawContent.replace(/from\s+['"]((?:\.\.|\.)\/[^'"]+)\.js['"]/g, "from '$1.mjs'");

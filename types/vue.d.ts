@@ -8,8 +8,10 @@ export declare const LiquidGlass: DefineComponent<{
   ior?: number;
   height?: number;
   frosted?: number;
-  fusion?: boolean;
-  borderRadius?: number | null;
+  fusionDistance?: number;
+  zIndex?: number;
+  enabled?: boolean;
+  dpr?: number;
   tag?: string;
 }>;
 
