@@ -6,8 +6,10 @@ export declare class LiquidGlassDirective {
   ior: number;
   height: number;
   frosted: number;
-  fusion: boolean;
-  borderRadius: number | null;
+  fusionDistance: number;
+  zIndex: number | undefined;
+  enabled: boolean;
+  dpr: number;
   liquidGlass: LiquidGlassOptions | null;
   constructor(elementRef: { nativeElement: HTMLElement } | HTMLElement);
   ngOnInit(): void;

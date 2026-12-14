@@ -107,6 +107,8 @@ const LiquidGlass = exports.LiquidGlass = forwardRef(function LiquidGlass(
 });
 
 exports.LiquidGlassController = require('./core.cjs').LiquidGlassController;
+exports.createLiquidGlass = require('./core.cjs').createLiquidGlass;
+exports.autoMount = require('./core.cjs').autoMount;
 exports.OPTICAL_DEFAULTS = require('./core.cjs').OPTICAL_DEFAULTS;
 exports.OPTICAL_LIMITS = require('./core.cjs').OPTICAL_LIMITS;
 exports.scheduleStageRedraw = require('./core.cjs').scheduleStageRedraw;

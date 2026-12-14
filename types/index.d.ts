@@ -52,7 +52,7 @@ export declare const OPTICAL_DEFAULTS: Readonly<{
   ior: 1.46;
   height: 18;
   frosted: 0;
-  fusion: true;
+  fusionDistance: 88;
   dpr: 0;
 }>;
 
@@ -80,6 +80,11 @@ export declare function createLiquidGlass(
   target: string | HTMLElement,
   options?: LiquidGlassOptions
 ): LiquidGlassController;
+
+export declare function autoMount(
+  selectorOrOptions?: string | (LiquidGlassOptions & { selector?: string }),
+  defaultOptions?: LiquidGlassOptions
+): () => void;
 
 export declare function scheduleStageRedraw(dirty?: boolean): void;
 export declare function redrawStageNow(dirty?: boolean): void;

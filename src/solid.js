@@ -2,11 +2,11 @@
  * SolidJS Adapter for Liquid Glass UI (use:liquidGlass Directive + Component)
  */
 import { createEffect, onCleanup } from 'solid-js';
-import { LiquidGlassController, OPTICAL_DEFAULTS, OPTICAL_LIMITS } from './core.js';
+import { LiquidGlassController, OPTICAL_DEFAULTS } from './core.js';
 
 /**
  * SolidJS Directive:
- * <div use:liquidGlass={() => ({ rim: rim(), ior: ior(), height: height(), frosted: frosted(), fusion: fusion() })}>...</div>
+ * <div use:liquidGlass={() => ({ rim: rim(), ior: ior(), height: height(), frosted: frosted(), fusionDistance: fusionDistance() })}>...</div>
  *
  * @param {HTMLElement} el
  * @param {() => Object | Object} accessor
@@ -28,53 +28,62 @@ export function liquidGlass(el, accessor) {
 }
 
 /**
- * SolidJS <LiquidGlass> Component
+ * SolidJS <LiquidGlass> Component (renders an actual DOM element without JSX compilation)
  */
 export function LiquidGlass(props) {
-  let elRef;
-  let controller = null;
+  const el = document.createElement(props.as || 'div');
+  if (props.className || props.class) {
+    el.className = props.className || props.class;
+  }
+  if (props.style && typeof props.style === 'object') {
+    Object.assign(el.style, props.style);
+  }
+  if (props.children !== undefined && props.children !== null) {
+    const appendChild = (c) => {
+      if (c === null || c === undefined || typeof c === 'boolean') return;
+      if (Array.isArray(c)) c.forEach(appendChild);
+      else if (c instanceof Node) el.appendChild(c);
+      else el.appendChild(document.createTextNode(String(c)));
+    };
+    appendChild(props.children);
+  }
+  if (typeof props.ref === 'function') {
+    props.ref(el);
+  }
+
+  const getOpts = () => ({
+    rim: props.rim ?? OPTICAL_DEFAULTS.rim,
+    ior: props.ior ?? OPTICAL_DEFAULTS.ior,
+    height: props.height ?? OPTICAL_DEFAULTS.height,
+    frosted: props.frosted ?? OPTICAL_DEFAULTS.frosted,
+    fusionDistance: props.fusionDistance ?? OPTICAL_DEFAULTS.fusionDistance,
+    zIndex: props.zIndex,
+    enabled: props.enabled ?? true,
+    dpr: props.dpr ?? OPTICAL_DEFAULTS.dpr
+  });
+
+  const controller = new LiquidGlassController(el, getOpts());
 
   createEffect(() => {
-    const opts = {
-      rim: props.rim ?? OPTICAL_DEFAULTS.rim,
-      ior: props.ior ?? OPTICAL_DEFAULTS.ior,
-      height: props.height ?? OPTICAL_DEFAULTS.height,
-      frosted: props.frosted ?? OPTICAL_DEFAULTS.frosted,
-      fusion: props.fusion ?? OPTICAL_DEFAULTS.fusion,
-      borderRadius: props.borderRadius ?? null
-    };
-
-    if (!controller && elRef) {
-      controller = new LiquidGlassController(elRef, opts);
-    } else if (controller) {
-      controller.update(opts);
-    }
+    controller.update(getOpts());
   });
 
   onCleanup(() => {
-    if (controller) {
-      controller.destroy();
-      controller = null;
-    }
+    controller.destroy();
   });
 
-  return {
-    ref(node) {
-      elRef = node;
-      if (node && !controller) {
-        controller = new LiquidGlassController(node, {
-          rim: props.rim ?? OPTICAL_DEFAULTS.rim,
-          ior: props.ior ?? OPTICAL_DEFAULTS.ior,
-          height: props.height ?? OPTICAL_DEFAULTS.height,
-          frosted: props.frosted ?? OPTICAL_DEFAULTS.frosted,
-          fusion: props.fusion ?? OPTICAL_DEFAULTS.fusion,
-          borderRadius: props.borderRadius ?? null
-        });
-      }
-      if (typeof props.ref === 'function') props.ref(node);
-    }
-  };
+  return el;
 }
 
-export { LiquidGlassController, OPTICAL_DEFAULTS, OPTICAL_LIMITS };
+export {
+  LiquidGlassController,
+  createLiquidGlass,
+  autoMount,
+  OPTICAL_DEFAULTS,
+  OPTICAL_LIMITS,
+  scheduleStageRedraw,
+  redrawStageNow,
+  setUseWebGL,
+  isWebGLActive
+} from './core.js';
 export default liquidGlass;

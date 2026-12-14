@@ -5,7 +5,7 @@ import { defineComponent, h, ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import { LiquidGlassController, OPTICAL_DEFAULTS } from './core.js';
 
 /**
- * Vue Directive: v-liquid-glass="{ rim: 16, ior: 1.46, height: 18, frosted: 0, fusion: true }"
+ * Vue Directive: v-liquid-glass="{ rim: 16, ior: 1.46, height: 18, frosted: 0, fusionDistance: 88 }"
  */
 export const vLiquidGlass = {
   mounted(el, binding) {
@@ -34,30 +34,47 @@ export const LiquidGlass = defineComponent({
     ior: { type: Number, default: OPTICAL_DEFAULTS.ior },
     height: { type: Number, default: OPTICAL_DEFAULTS.height },
     frosted: { type: Number, default: OPTICAL_DEFAULTS.frosted },
-    fusion: { type: Boolean, default: OPTICAL_DEFAULTS.fusion },
+    fusionDistance: { type: Number, default: OPTICAL_DEFAULTS.fusionDistance },
+    zIndex: { type: Number, default: undefined },
+    enabled: { type: Boolean, default: true },
+    dpr: { type: Number, default: OPTICAL_DEFAULTS.dpr },
     tag: { type: String, default: 'div' }
   },
   setup(props, { slots, attrs }) {
     const rootRef = ref(null);
     let controller = null;
 
+    const getOpts = () => ({
+      rim: props.rim,
+      ior: props.ior,
+      height: props.height,
+      frosted: props.frosted,
+      fusionDistance: props.fusionDistance,
+      zIndex: props.zIndex,
+      enabled: props.enabled,
+      dpr: props.dpr
+    });
+
     onMounted(() => {
       if (rootRef.value) {
-        controller = new LiquidGlassController(rootRef.value, {
-          rim: props.rim,
-          ior: props.ior,
-          height: props.height,
-          frosted: props.frosted,
-          fusion: props.fusion
-        });
+        controller = new LiquidGlassController(rootRef.value, getOpts());
       }
     });
 
     watch(
-      () => [props.rim, props.ior, props.height, props.frosted, props.fusion],
-      ([rim, ior, height, frosted, fusion]) => {
+      () => [
+        props.rim,
+        props.ior,
+        props.height,
+        props.frosted,
+        props.fusionDistance,
+        props.zIndex,
+        props.enabled,
+        props.dpr
+      ],
+      () => {
         if (controller) {
-          controller.update({ rim, ior, height, frosted, fusion });
+          controller.update(getOpts());
         }
       }
     );
@@ -88,5 +105,15 @@ export const LiquidGlassPlugin = {
   }
 };
 
-export { LiquidGlassController, OPTICAL_DEFAULTS, OPTICAL_LIMITS } from './core.js';
+export {
+  LiquidGlassController,
+  createLiquidGlass,
+  autoMount,
+  OPTICAL_DEFAULTS,
+  OPTICAL_LIMITS,
+  scheduleStageRedraw,
+  redrawStageNow,
+  setUseWebGL,
+  isWebGLActive
+} from './core.js';
 export default LiquidGlass;

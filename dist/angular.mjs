@@ -1,7 +1,7 @@
 /**
  * Angular Adapter for Liquid Glass UI
  */
-import { LiquidGlassController, OPTICAL_DEFAULTS, OPTICAL_LIMITS } from './core.mjs';
+import { LiquidGlassController, OPTICAL_DEFAULTS } from './core.mjs';
 
 /**
  * Framework-agnostic Angular Directive Controller Class
@@ -18,41 +18,37 @@ export class LiquidGlassDirective {
     this.ior = OPTICAL_DEFAULTS.ior;
     this.height = OPTICAL_DEFAULTS.height;
     this.frosted = OPTICAL_DEFAULTS.frosted;
-    this.fusion = OPTICAL_DEFAULTS.fusion;
-    this.borderRadius = null;
+    this.fusionDistance = OPTICAL_DEFAULTS.fusionDistance;
+    this.zIndex = undefined;
+    this.enabled = true;
+    this.dpr = OPTICAL_DEFAULTS.dpr;
     this.liquidGlass = null;
     this._controller = null;
   }
 
+  _buildOpts() {
+    if (typeof this.liquidGlass === 'object' && this.liquidGlass !== null) {
+      return this.liquidGlass;
+    }
+    return {
+      rim: this.rim,
+      ior: this.ior,
+      height: this.height,
+      frosted: this.frosted,
+      fusionDistance: this.fusionDistance,
+      zIndex: this.zIndex,
+      enabled: this.enabled,
+      dpr: this.dpr
+    };
+  }
+
   ngOnInit() {
-    const opts =
-      typeof this.liquidGlass === 'object' && this.liquidGlass !== null
-        ? this.liquidGlass
-        : {
-            rim: this.rim,
-            ior: this.ior,
-            height: this.height,
-            frosted: this.frosted,
-            fusion: this.fusion,
-            borderRadius: this.borderRadius
-          };
-    this._controller = new LiquidGlassController(this.el, opts);
+    this._controller = new LiquidGlassController(this.el, this._buildOpts());
   }
 
   ngOnChanges() {
     if (this._controller) {
-      const opts =
-        typeof this.liquidGlass === 'object' && this.liquidGlass !== null
-          ? this.liquidGlass
-          : {
-              rim: this.rim,
-              ior: this.ior,
-              height: this.height,
-              frosted: this.frosted,
-              fusion: this.fusion,
-              borderRadius: this.borderRadius
-            };
-      this._controller.update(opts);
+      this._controller.update(this._buildOpts());
     }
   }
 
@@ -72,5 +68,15 @@ export function attachAngularLiquidGlass(elementRef, options = {}) {
   return new LiquidGlassController(el, options);
 }
 
-export { LiquidGlassController, OPTICAL_DEFAULTS, OPTICAL_LIMITS };
+export {
+  LiquidGlassController,
+  createLiquidGlass,
+  autoMount,
+  OPTICAL_DEFAULTS,
+  OPTICAL_LIMITS,
+  scheduleStageRedraw,
+  redrawStageNow,
+  setUseWebGL,
+  isWebGLActive
+} from './core.mjs';
 export default LiquidGlassDirective;

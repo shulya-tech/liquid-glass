@@ -1,6 +1,7 @@
 export {
   LiquidGlassController,
   createLiquidGlass,
+  autoMount,
   scheduleStageRedraw,
   redrawStageNow,
   OPTICAL_DEFAULTS,

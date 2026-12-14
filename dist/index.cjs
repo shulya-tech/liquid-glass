@@ -1,5 +1,6 @@
 exports.LiquidGlassController = require('./core.cjs').LiquidGlassController;
 exports.createLiquidGlass = require('./core.cjs').createLiquidGlass;
+exports.autoMount = require('./core.cjs').autoMount;
 exports.scheduleStageRedraw = require('./core.cjs').scheduleStageRedraw;
 exports.redrawStageNow = require('./core.cjs').redrawStageNow;
 exports.OPTICAL_DEFAULTS = require('./core.cjs').OPTICAL_DEFAULTS;

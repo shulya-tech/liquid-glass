@@ -1,56 +1,189 @@
 /**
- * DOM Surface Cache Painter
- * Renders simplified DOM cards, typography, and images onto an offscreen canvas
- * restricted strictly to active glass element regions with zero animation frame lag.
+ * Universal Region-Only DOM Surface Cache Painter
+ * Renders visible DOM backgrounds, borders, transforms, filters, images,
+ * gradient/solid typography, and inline SVGs strictly within active glass cluster regions,
+ * split into below-background-canvas and above-background-canvas layers.
  */
 
-/**
- * Cleanly resolves a CSS font string for Canvas 2D context
- * Strips CSS variables (e.g. var(--font-inter)) which Canvas 2D silently rejects
- *
- * @param {CSSStyleDeclaration} style
- * @returns {string}
- */
 function resolveCanvasFont(style) {
   const weight = style.fontWeight || '400';
   const size = style.fontSize || '16px';
   let family = style.fontFamily || 'sans-serif';
 
-  // Strip CSS variables like var(--font-inter) which Canvas 2D does not parse
   family = family.replace(/var\([^)]+\),?\s*/g, '');
-  family = family.replace(/^,\s*|,\s*$/g, '').trim(); 
+  family = family.replace(/^,\s*|,\s*$/g, '').trim();
   if (!family) {
-    family = 'Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    family = 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
   }
   return `${weight} ${size} ${family}`;
 }
 
-// WeakMap cache for downscaled image thumbnails to prevent live 4.5MP resampling on every scroll frame
-const imgThumbCache = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
+function isVisibleColor(col) {
+  return Boolean(col && col !== 'transparent' && col !== 'rgba(0, 0, 0, 0)' && col !== 'none');
+}
 
 /**
- * Extracts accurate visual line breaks and bounding boxes from a DOM Text node using Range
- *
- * @param {Text} textNode
- * @param {Range} range
- * @returns {Array<{text: string, rect: DOMRect|{left: number, top: number, right: number, bottom: number, width: number, height: number}}>}
+ * Splits a CSS argument list by top-level commas (preserving nested parens like oklch(...), rgb(...)).
  */
-function getLinesFromTextNode(textNode, range) {
+function splitTopLevelCommas(str) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if (ch === '(') depth++;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    else if (ch === ',' && depth === 0) {
+      parts.push(str.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  const tail = str.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
+function extractLinearGradientSpec(bgImage) {
+  if (!bgImage || !bgImage.includes('linear-gradient(')) return null;
+  const start = bgImage.indexOf('linear-gradient(');
+  let depth = 0;
+  let end = -1;
+  for (let i = start + 15; i < bgImage.length; i++) {
+    if (bgImage[i] === '(') depth++;
+    else if (bgImage[i] === ')') {
+      depth--;
+      if (depth === 0) {
+        end = i;
+        break;
+      }
+    }
+  }
+  if (end === -1) return null;
+  const inner = bgImage.slice(start + 16, end);
+  const args = splitTopLevelCommas(inner);
+  if (args.length < 2) return null;
+
+  let dir = 'to bottom';
+  let stopStartIdx = 0;
+  const first = args[0].toLowerCase();
+  if (first.startsWith('to ') || first.endsWith('deg') || first.endsWith('rad') || first.endsWith('turn')) {
+    dir = first;
+    stopStartIdx = 1;
+  }
+
+  const stops = [];
+  for (let i = stopStartIdx; i < args.length; i++) {
+    const token = args[i];
+    if (!token) continue;
+    // Separate optional trailing percentage/length stop position
+    const pctMatch = token.match(/\s+([\d.]+)%\s*$/);
+    const color = pctMatch ? token.slice(0, pctMatch.index).trim() : token;
+    const pos = pctMatch ? Math.max(0, Math.min(1, parseFloat(pctMatch[1]) / 100)) : null;
+    if (color) stops.push({ color, pos });
+  }
+  if (stops.length < 2) return null;
+
+  // Fill missing stop positions evenly
+  const last = stops.length - 1;
+  for (let i = 0; i < stops.length; i++) {
+    if (stops[i].pos === null) {
+      stops[i].pos = i / last;
+    }
+  }
+  return { dir, stops };
+}
+
+function buildLinearGradient(spec, left, top, right, bottom, ctx) {
+  if (!spec) return null;
+  const w = Math.max(1, right - left);
+  const h = Math.max(1, bottom - top);
+  let x0 = left, y0 = top, x1 = left, y1 = bottom;
+
+  const degMatch = spec.dir.match(/^(-?[\d.]+)deg/);
+  if (degMatch) {
+    const rad = ((parseFloat(degMatch[1]) - 90) * Math.PI) / 180;
+    const cx = left + w * 0.5;
+    const cy = top + h * 0.5;
+    const halfDiag = Math.hypot(w, h) * 0.5;
+    x0 = cx - Math.cos(rad) * halfDiag;
+    y0 = cy - Math.sin(rad) * halfDiag;
+    x1 = cx + Math.cos(rad) * halfDiag;
+    y1 = cy + Math.sin(rad) * halfDiag;
+  } else if (spec.dir.includes('to right') && spec.dir.includes('bottom')) {
+    x0 = left; y0 = top; x1 = right; y1 = bottom;
+  } else if (spec.dir.includes('to right')) {
+    x0 = left; y0 = top; x1 = right; y1 = top;
+  } else if (spec.dir.includes('to left')) {
+    x0 = right; y0 = top; x1 = left; y1 = top;
+  } else if (spec.dir.includes('to top')) {
+    x0 = left; y0 = bottom; x1 = left; y1 = top;
+  }
+
+  try {
+    const grad = ctx.createLinearGradient(x0, y0, x1, y1);
+    for (let i = 0; i < spec.stops.length; i++) {
+      grad.addColorStop(spec.stops[i].pos, spec.stops[i].color);
+    }
+    return grad;
+  } catch {
+    return null;
+  }
+}
+
+function applyElementTransform(ctx, style, r) {
+  const tf = style.transform;
+  if (!tf || tf === 'none' || typeof DOMMatrix === 'undefined') return;
+  try {
+    const m = new DOMMatrix(tf);
+    if (m.isIdentity) return;
+    let ox = r.left + r.width * 0.5;
+    let oy = r.top + r.height * 0.5;
+    if (style.transformOrigin) {
+      const parts = style.transformOrigin.split(/\s+/);
+      if (parts.length >= 2) {
+        const px = parseFloat(parts[0]);
+        const py = parseFloat(parts[1]);
+        if (!Number.isNaN(px)) ox = r.left + px;
+        if (!Number.isNaN(py)) oy = r.top + py;
+      }
+    }
+    ctx.translate(ox, oy);
+    ctx.transform(m.a, m.b, m.c, m.d, m.e, m.f);
+    ctx.translate(-ox, -oy);
+  } catch {
+    // Ignore malformed transform
+  }
+}
+
+function getLinesFromTextNode(textNode, range, parentRect, fontSize) {
   const fullText = textNode.textContent || '';
-  if (!fullText.trim()) return [];
+  const trimmed = fullText.trim();
+  if (!trimmed) return [];
+
+  // Fast path for single-line text nodes (avoids expensive Range.getClientRects in Safari)
+  if (!fullText.includes('\n') && parentRect && parentRect.height <= fontSize * 1.85) {
+    try {
+      range.selectNodeContents(textNode);
+      const rect = range.getBoundingClientRect();
+      if (rect && rect.width > 0 && rect.height > 0) {
+        return [{ text: trimmed, rect }];
+      }
+    } catch {
+      return [{ text: trimmed, rect: parentRect }];
+    }
+  }
 
   try {
     range.selectNodeContents(textNode);
     const rects = range.getClientRects();
     if (rects.length === 0) {
-      const pRect = textNode.parentElement ? textNode.parentElement.getBoundingClientRect() : null;
-      if (pRect && pRect.width > 0 && pRect.height > 0) {
-        return [{ text: fullText.trim(), rect: pRect }];
+      if (parentRect && parentRect.width > 0 && parentRect.height > 0) {
+        return [{ text: trimmed, rect: parentRect }];
       }
       return [];
     }
     if (rects.length === 1) {
-      return [{ text: fullText.trim(), rect: rects[0] }];
+      return [{ text: trimmed, rect: rects[0] }];
     }
 
     const parts = fullText.split(/(\s+)/);
@@ -80,7 +213,6 @@ function getLinesFromTextNode(textNode, range) {
           };
           curLineText = part;
         } else if (Math.abs(wordRect.top - curLineRect.top) < Math.max(8, wordRect.height * 0.5)) {
-          // Same visual line
           curLineText += part;
           curLineRect.left = Math.min(curLineRect.left, wordRect.left);
           curLineRect.right = Math.max(curLineRect.right, wordRect.right);
@@ -88,7 +220,6 @@ function getLinesFromTextNode(textNode, range) {
           curLineRect.width = curLineRect.right - curLineRect.left;
           curLineRect.height = Math.max(curLineRect.height, wordRect.height);
         } else {
-          // Next visual line
           if (curLineText.trim()) {
             lines.push({ text: curLineText.trim(), rect: curLineRect });
           }
@@ -102,10 +233,8 @@ function getLinesFromTextNode(textNode, range) {
           };
           curLineText = part;
         }
-      } else {
-        if (curLineRect) {
-          curLineText += part;
-        }
+      } else if (curLineRect) {
+        curLineText += part;
       }
       charOffset += partLen;
     }
@@ -113,52 +242,219 @@ function getLinesFromTextNode(textNode, range) {
     if (curLineText.trim() && curLineRect) {
       lines.push({ text: curLineText.trim(), rect: curLineRect });
     }
-
     return lines;
   } catch {
-    const r = textNode.parentElement ? textNode.parentElement.getBoundingClientRect() : null;
-    return r ? [{ text: fullText.trim(), rect: r }] : [];
+    return parentRect ? [{ text: trimmed, rect: parentRect }] : [];
   }
 }
 
-/**
- * Paints simplified DOM surfaces whose viewport rects intersect [minY, maxY]
- * and any of the active cluster regions into ctx.
- *
- * @param {CanvasRenderingContext2D} ctx
- * @param {number} dpr
- * @param {number} vw
- * @param {number} bw
- * @param {number} bh
- * @param {number} minY
- * @param {number} maxY
- * @param {number} originY
- * @param {Array<{left: number, top: number, right: number, bottom: number}>|null} clusterBoxes
- */
-exports.paintDomSurfaces = function paintDomSurfaces(ctx, dpr, vw, bw, bh, minY, maxY, originY, clusterBoxes = null) {
-  if (typeof document === 'undefined') return;
+function drawImageElement(ctx, img, r, style) {
+  if (!img.complete || img.naturalWidth === 0) return;
+  try {
+    ctx.save();
+    const rad = Math.min(parseFloat(style.borderRadius) || 0, r.width * 0.5, r.height * 0.5);
+    if (rad > 0 && typeof ctx.roundRect === 'function') {
+      ctx.beginPath();
+      ctx.roundRect(r.left, r.top, r.width, r.height, rad);
+      ctx.clip();
+    }
 
-  const domCacheCtx = ctx;
-  const maxScanY = maxY;
-  domCacheCtx.clearRect(0, 0, bw, bh);
-  domCacheCtx.save();
-  domCacheCtx.scale(dpr, dpr);
-  domCacheCtx.translate(0, -originY);
+    const objectFit = style.objectFit || 'fill';
+    const objectPos = style.objectPosition || '50% 50%';
+    let posX = 0.5;
+    let posY = 0.5;
+    const posParts = objectPos.trim().split(/\s+/);
+    if (posParts.length >= 1) {
+      if (posParts[0] === 'left') posX = 0;
+      else if (posParts[0] === 'right') posX = 1;
+      else if (posParts[0].endsWith('%')) posX = (parseFloat(posParts[0]) || 50) / 100;
+    }
+    if (posParts.length >= 2) {
+      if (posParts[1] === 'top') posY = 0;
+      else if (posParts[1] === 'bottom') posY = 1;
+      else if (posParts[1].endsWith('%')) posY = (parseFloat(posParts[1]) || 50) / 100;
+    }
 
-  // When cluster regions are provided, clip canvas strictly to those regions
-  if (clusterBoxes && clusterBoxes.length > 0) {
-    domCacheCtx.beginPath();
-    for (let b = 0; b < clusterBoxes.length; b++) {
-      const box = clusterBoxes[b];
-      domCacheCtx.rect(
-        box.left,
-        box.top - originY,
-        box.right - box.left,
-        box.bottom - box.top
+    const nw = img.naturalWidth || r.width;
+    const nh = img.naturalHeight || r.height;
+    let sx = 0, sy = 0, sw = nw, sh = nh;
+    let dx = r.left, dy = r.top, dw = r.width, dh = r.height;
+
+    if (objectFit === 'cover' && nw > 0 && nh > 0 && dw > 0 && dh > 0) {
+      const imgAspect = nw / nh;
+      const boxAspect = dw / dh;
+      if (imgAspect > boxAspect) {
+        sh = nh;
+        sw = nh * boxAspect;
+        sx = (nw - sw) * posX;
+      } else {
+        sw = nw;
+        sh = nw / boxAspect;
+        sy = (nh - sh) * posY;
+      }
+    } else if (objectFit === 'contain' && nw > 0 && nh > 0 && dw > 0 && dh > 0) {
+      const imgAspect = nw / nh;
+      const boxAspect = dw / dh;
+      if (imgAspect > boxAspect) {
+        const scaledH = dw / imgAspect;
+        dy = r.top + (dh - scaledH) * posY;
+        dh = scaledH;
+      } else {
+        const scaledW = dh * imgAspect;
+        dx = r.left + (dw - scaledW) * posX;
+        dw = scaledW;
+      }
+    }
+
+    ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
+    ctx.restore();
+  } catch {
+    ctx.restore();
+  }
+}
+
+function drawSvgElement(ctx, svg, r, style) {
+  const strokeCol = style.stroke && style.stroke !== 'none' ? style.stroke : (style.color || 'currentColor');
+  const fillCol = style.fill && style.fill !== 'none' ? style.fill : 'none';
+
+  let vbW = 24;
+  let vbH = 24;
+  const vb = svg.getAttribute('viewBox');
+  if (vb) {
+    const parts = vb.trim().split(/[\s,]+/);
+    if (parts.length === 4) {
+      vbW = parseFloat(parts[2]) || 24;
+      vbH = parseFloat(parts[3]) || 24;
+    }
+  }
+
+  ctx.save();
+  ctx.translate(r.left, r.top);
+  ctx.scale(r.width / vbW, r.height / vbH);
+
+  const paths = svg.querySelectorAll('path, line, polyline, polygon, circle, rect');
+  for (let p = 0; p < paths.length; p++) {
+    const child = paths[p];
+    const tag = child.tagName.toLowerCase();
+    ctx.beginPath();
+
+    if (tag === 'path') {
+      const d = child.getAttribute('d');
+      if (d && typeof Path2D !== 'undefined') {
+        try {
+          const p2d = new Path2D(d);
+          if (fillCol !== 'none') {
+            ctx.fillStyle = fillCol;
+            ctx.fill(p2d);
+          }
+          if (strokeCol !== 'none') {
+            ctx.strokeStyle = strokeCol;
+            ctx.lineWidth = parseFloat(child.getAttribute('stroke-width') || style.strokeWidth || '2');
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.stroke(p2d);
+          }
+          continue;
+        } catch {
+          // fallback
+        }
+      }
+    } else if (tag === 'line') {
+      ctx.moveTo(parseFloat(child.getAttribute('x1') || '0'), parseFloat(child.getAttribute('y1') || '0'));
+      ctx.lineTo(parseFloat(child.getAttribute('x2') || '0'), parseFloat(child.getAttribute('y2') || '0'));
+    } else if (tag === 'circle') {
+      ctx.arc(
+        parseFloat(child.getAttribute('cx') || '0'),
+        parseFloat(child.getAttribute('cy') || '0'),
+        parseFloat(child.getAttribute('r') || '0'),
+        0,
+        Math.PI * 2
+      );
+    } else if (tag === 'rect') {
+      ctx.rect(
+        parseFloat(child.getAttribute('x') || '0'),
+        parseFloat(child.getAttribute('y') || '0'),
+        parseFloat(child.getAttribute('width') || '0'),
+        parseFloat(child.getAttribute('height') || '0')
       );
     }
-    domCacheCtx.clip();
+
+    if (fillCol !== 'none') {
+      ctx.fillStyle = fillCol;
+      ctx.fill();
+    }
+    if (strokeCol !== 'none') {
+      ctx.strokeStyle = strokeCol;
+      ctx.lineWidth = parseFloat(child.getAttribute('stroke-width') || style.strokeWidth || '2');
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+    }
   }
+
+  ctx.restore();
+}
+
+function getEffectiveZIndex(el) {
+  let curr = el;
+  while (curr && curr !== document.documentElement) {
+    const z = parseInt(window.getComputedStyle(curr).zIndex, 10);
+    if (!Number.isNaN(z)) return z;
+    curr = curr.parentElement;
+  }
+  return 0;
+}
+
+function isElementBelowBgCanvas(el, elZ, bgCanvas, bgCanvasZ) {
+  if (!bgCanvas) return false;
+  if (el.contains(bgCanvas)) return true;
+  if (elZ !== bgCanvasZ) return elZ < bgCanvasZ;
+  const pos = el.compareDocumentPosition(bgCanvas);
+  return Boolean(pos & Node.DOCUMENT_POSITION_FOLLOWING);
+}
+
+const SKIP_TAGS = new Set([
+  'SCRIPT', 'STYLE', 'LINK', 'META', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'TITLE', 'BR', 'HR', 'CANVAS'
+]);
+
+/**
+ * Paints visible DOM elements intersecting [minY, maxY] and clusterBoxes into
+ * belowCtx (behind bgCanvas) and aboveCtx (in front of bgCanvas).
+ */
+exports.paintDomSurfaces = function paintDomSurfaces(
+  aboveCtx,
+  dpr,
+  vw,
+  bw,
+  bh,
+  minY,
+  maxY,
+  originY,
+  clusterBoxes = null,
+  controllerRegistry = null,
+  belowCtx = null,
+  bgCanvas = null
+) {
+  if (typeof document === 'undefined' || !document.body) return { belowCount: 0, aboveCount: 0 };
+
+  const initCtx = (c) => {
+    if (!c) return;
+    c.clearRect(0, 0, bw, bh);
+    c.save();
+    c.scale(dpr, dpr);
+    c.translate(0, -originY);
+    if (clusterBoxes && clusterBoxes.length > 0) {
+      c.beginPath();
+      for (let b = 0; b < clusterBoxes.length; b++) {
+        const box = clusterBoxes[b];
+        c.rect(box.left, box.top - originY, box.right - box.left, box.bottom - box.top);
+      }
+      c.clip();
+    }
+  };
+
+  initCtx(aboveCtx);
+  initCtx(belowCtx);
 
   const intersectsAnyCluster = (r) => {
     if (!clusterBoxes || clusterBoxes.length === 0) return true;
@@ -171,289 +467,160 @@ exports.paintDomSurfaces = function paintDomSurfaces(ctx, dpr, vw, bw, bh, minY,
     return false;
   };
 
-  const mainEl = document.querySelector('main, footer');
-  if (mainEl) {
-    // 1. Draw visible block surfaces (cards, buttons, pills, inputs) inside <main> and <footer>
-    const surfaceEls = document.querySelectorAll(
-      'main [class*="backdrop-blur"], footer [class*="backdrop-blur"], main div.rounded-2xl, main div.rounded-xl, main div.rounded-lg, main a.rounded-2xl, main a.rounded-xl, main a.rounded-lg, main button, main a.inline-flex, main input, main textarea, main span.rounded-lg, main span.rounded-full, main span.rounded-md, footer div.rounded-2xl, footer a, footer button'
-    );
-    for (let i = 0; i < surfaceEls.length; i++) {
-      const el = surfaceEls[i];
-      const r = el.getBoundingClientRect();
-      if (r.bottom < minY || r.top > maxScanY || r.width <= 2 || r.height <= 2) continue;
-      if (!intersectsAnyCluster(r)) continue;
+  const glassElements = new Set();
+  if (controllerRegistry) {
+    for (const ctrl of controllerRegistry) {
+      if (ctrl && ctrl.element) glassElements.add(ctrl.element);
+    }
+  }
+  const isGlassOrDescendant = (node) => {
+    for (const g of glassElements) {
+      if (g === node || g.contains(node)) return true;
+    }
+    return false;
+  };
 
-      const style = window.getComputedStyle(el);
-      const rad = Math.min(parseFloat(style.borderRadius) || 12, r.width * 0.5, r.height * 0.5);
+  const bgCanvasZ = bgCanvas ? getEffectiveZIndex(bgCanvas) : -9999;
+  const range = typeof document.createRange === 'function' ? document.createRange() : null;
+  const allEls = document.body.querySelectorAll('*');
+  let belowCount = 0;
+  let aboveCount = 0;
 
-      domCacheCtx.save();
-      domCacheCtx.beginPath();
-      if (typeof domCacheCtx.roundRect === 'function') {
-        domCacheCtx.roundRect(r.left, r.top, r.width, r.height, rad);
+  for (let i = 0; i < allEls.length; i++) {
+    const el = allEls[i];
+    const tag = el.tagName;
+    if (SKIP_TAGS.has(tag)) continue;
+    if (isGlassOrDescendant(el)) continue;
+    if (el.getAttribute('data-lg-ignore') === 'true') continue;
+    if (tag !== 'svg' && el.closest && el.closest('svg')) continue;
+
+    const r = el.getBoundingClientRect();
+    if (r.bottom < minY || r.top > maxY || r.right < 0 || r.left > vw || r.width <= 1 || r.height <= 1) {
+      continue;
+    }
+    if (!intersectsAnyCluster(r)) continue;
+
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden') continue;
+    const opacity = parseFloat(style.opacity);
+    if (opacity === 0) continue;
+
+    const elZ = parseInt(style.zIndex, 10);
+    const effZ = Number.isNaN(elZ) ? 0 : elZ;
+    const isBelow = belowCtx && bgCanvas && isElementBelowBgCanvas(el, effZ, bgCanvas, bgCanvasZ);
+    const ctx = isBelow ? belowCtx : aboveCtx;
+
+    ctx.save();
+    if (opacity < 1) {
+      ctx.globalAlpha *= opacity;
+    }
+    if (style.filter && style.filter !== 'none' && 'filter' in ctx) {
+      ctx.filter = style.filter;
+    }
+    applyElementTransform(ctx, style, r);
+
+    const isTextClip =
+      style.webkitBackgroundClip === 'text' ||
+      style.backgroundClip === 'text';
+
+    const gradSpec = extractLinearGradientSpec(style.backgroundImage);
+
+    // 1. Background & border (skip background fill when background-clip: text is active)
+    const compBg = style.backgroundColor;
+    const bgGrad = !isTextClip ? buildLinearGradient(gradSpec, r.left, r.top, r.right, r.bottom, ctx) : null;
+    const hasBg = !isTextClip && (bgGrad !== null || isVisibleColor(compBg));
+    const bWidth = parseFloat(style.borderTopWidth) || 0;
+    const bStyle = style.borderTopStyle;
+    const bColor = style.borderTopColor;
+    const hasBorder = bWidth > 0 && bStyle !== 'none' && isVisibleColor(bColor);
+
+    if (hasBg || hasBorder) {
+      const rad = Math.min(parseFloat(style.borderRadius) || 0, r.width * 0.5, r.height * 0.5);
+      ctx.beginPath();
+      if (rad > 0 && typeof ctx.roundRect === 'function') {
+        ctx.roundRect(r.left, r.top, r.width, r.height, rad);
       } else {
-        domCacheCtx.rect(r.left, r.top, r.width, r.height);
+        ctx.rect(r.left, r.top, r.width, r.height);
       }
 
-      // Step 1: Opaque base fill (#080e1d).
-      // Solidly fills the card path with 100% opaque dark background before drawing any tints.
-      // This is the absolute guarantee that background canvas particles underneath the card
-      // are 100% blocked and occluded, matching CSS backdrop-blur behavior!
-      domCacheCtx.fillStyle = '#080e1d';
-      domCacheCtx.fill();
-
-      const bgImg = style.backgroundImage;
-      const inlineBg = el.style && el.style.background;
-      const compBg = style.backgroundColor;
-      const hasRealBg =
-        (bgImg && bgImg.includes('gradient')) ||
-        (inlineBg && inlineBg.includes('gradient')) ||
-        (compBg && compBg !== 'transparent' && compBg !== 'rgba(0, 0, 0, 0)');
-
-      // Step 2: Composite the card's real background on top of the solid base.
-      // Canvas 2D will blend compBg (whether rgba, color(srgb...), or color-mix) directly
-      // over #080e1d, keeping the resulting alpha at 1.0!
-      if ((bgImg && bgImg.includes('gradient')) || (inlineBg && inlineBg.includes('gradient'))) {
-        const g = domCacheCtx.createLinearGradient(r.left, r.top, r.right, r.bottom);
-        g.addColorStop(0, '#fb923c');
-        g.addColorStop(0.5, '#ec4899');
-        g.addColorStop(1, '#a855f7');
-        domCacheCtx.fillStyle = g;
-        domCacheCtx.fill();
-      } else if (hasRealBg) {
-        domCacheCtx.fillStyle = compBg;
-        domCacheCtx.fill();
+      if (hasBg) {
+        ctx.fillStyle = bgGrad || compBg;
+        ctx.fill();
+        if (isBelow) belowCount++;
+        else aboveCount++;
       }
-
-      const bWidth = parseFloat(style.borderTopWidth) || 0;
-      const bStyle = style.borderTopStyle;
-      const bColor = style.borderTopColor;
-      if (bWidth > 0 && bStyle !== 'none' && bColor && bColor !== 'transparent' && bColor !== 'rgba(0, 0, 0, 0)') {
-        domCacheCtx.lineWidth = bWidth;
-        domCacheCtx.strokeStyle = bColor;
-        domCacheCtx.stroke();
-      }
-      domCacheCtx.restore();
-    }
-
-    // 2. Draw visible images inside <main>
-    const imgs = document.querySelectorAll('main img');
-    for (let i = 0; i < imgs.length; i++) {
-      const img = imgs[i];
-      if (!img.complete || img.naturalWidth === 0) continue;
-      const r = img.getBoundingClientRect();
-      if (r.bottom < minY || r.top > maxScanY || r.right < 0 || r.left > vw) continue;
-      if (!intersectsAnyCluster(r)) continue;
-
-      try {
-        domCacheCtx.save();
-
-        const imgStyle = window.getComputedStyle(img);
-        const objectFit = imgStyle.objectFit || 'fill';
-        const objectPos = imgStyle.objectPosition || '50% 50%';
-
-        // Parse object-position (e.g. "50% 50%", "center center", "center top")
-        let posX = 0.5;
-        let posY = 0.5;
-        const posParts = objectPos.trim().split(/\s+/);
-        if (posParts.length >= 1) {
-          if (posParts[0] === 'left') posX = 0;
-          else if (posParts[0] === 'right') posX = 1;
-          else if (posParts[0] === 'center') posX = 0.5;
-          else if (posParts[0].endsWith('%')) posX = (parseFloat(posParts[0]) || 50) / 100;
-        }
-        if (posParts.length >= 2) {
-          if (posParts[1] === 'top') posY = 0;
-          else if (posParts[1] === 'bottom') posY = 1;
-          else if (posParts[1] === 'center') posY = 0.5;
-          else if (posParts[1].endsWith('%')) posY = (parseFloat(posParts[1]) || 50) / 100;
-        }
-
-        // Ancestor clipping & border-radius (e.g. rounded-2xl cards with overflow-hidden)
-        let clipRad = 0;
-        let clipRect = { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
-        let ancestor = img.parentElement;
-        for (let a = 0; a < 4 && ancestor && ancestor !== document.body; a++) {
-          const aStyle = window.getComputedStyle(ancestor);
-          const aRad = parseFloat(aStyle.borderRadius) || 0;
-          const aOverflow = aStyle.overflow || aStyle.overflowX || '';
-          if (aRad > 0 && !clipRad) {
-            clipRad = aRad;
-          }
-          if (aOverflow === 'hidden' || aOverflow === 'clip' || aRad > 0) {
-            const ar = ancestor.getBoundingClientRect();
-            clipRect = {
-              left: Math.max(clipRect.left, ar.left),
-              top: Math.max(clipRect.top, ar.top),
-              right: Math.min(clipRect.right, ar.right),
-              bottom: Math.min(clipRect.bottom, ar.bottom),
-              width: Math.max(0, Math.min(clipRect.right, ar.right) - Math.max(clipRect.left, ar.left)),
-              height: Math.max(0, Math.min(clipRect.bottom, ar.bottom) - Math.max(clipRect.top, ar.top))
-            };
-          }
-          ancestor = ancestor.parentElement;
-        }
-
-        if (clipRad > 0 && typeof domCacheCtx.roundRect === 'function') {
-          domCacheCtx.beginPath();
-          domCacheCtx.roundRect(clipRect.left, clipRect.top, clipRect.width, clipRect.height, clipRad);
-          domCacheCtx.clip();
-        } else if (clipRect.width < r.width || clipRect.height < r.height) {
-          domCacheCtx.beginPath();
-          domCacheCtx.rect(clipRect.left, clipRect.top, clipRect.width, clipRect.height);
-          domCacheCtx.clip();
-        }
-
-        const nw = img.naturalWidth || r.width;
-        const nh = img.naturalHeight || r.height;
-
-        let sx = 0, sy = 0, sw = nw, sh = nh;
-        let dx = r.left, dy = r.top, dw = r.width, dh = r.height;
-
-        if (objectFit === 'cover' && nw > 0 && nh > 0 && dw > 0 && dh > 0) {
-          const imgAspect = nw / nh;
-          const boxAspect = dw / dh;
-          if (imgAspect > boxAspect) {
-            // Wider than box: full height visible, sides cropped
-            sh = nh;
-            sw = nh * boxAspect;
-            sx = (nw - sw) * posX;
-            sy = 0;
-          } else {
-            // Taller than box: full width visible, top/bottom cropped!
-            sw = nw;
-            sh = nw / boxAspect;
-            sx = 0;
-            sy = (nh - sh) * posY;
-          }
-        } else if (objectFit === 'contain' && nw > 0 && nh > 0 && dw > 0 && dh > 0) {
-          const imgAspect = nw / nh;
-          const boxAspect = dw / dh;
-          if (imgAspect > boxAspect) {
-            const scaledH = dw / imgAspect;
-            dy = r.top + (dh - scaledH) * posY;
-            dh = scaledH;
-          } else {
-            const scaledW = dh * imgAspect;
-            dx = r.left + (dw - scaledW) * posX;
-            dw = scaledW;
-          }
-        }
-
-        domCacheCtx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
-        domCacheCtx.restore();
-      } catch {
-        domCacheCtx.restore();
+      if (hasBorder) {
+        ctx.lineWidth = bWidth;
+        ctx.strokeStyle = bColor;
+        ctx.stroke();
+        if (isBelow) belowCount++;
+        else aboveCount++;
       }
     }
 
-    // 3. Draw visible typography and text elements across <main> and <footer>
-    const textContainers = document.querySelectorAll(
-      'main h1, main h2, main h3, main h4, main h5, main h6, main p, main button, main a, main label, main input, main textarea, main span, footer p, footer a, footer button, footer span'
-    );
-
-    const range = typeof document.createRange === 'function' ? document.createRange() : null;
-
-    for (let i = 0; i < textContainers.length; i++) {
-      const el = textContainers[i];
-      // Skip links that wrap whole card blocks
-      if (el.tagName === 'A' && el.querySelector('img, h3, h2, div')) continue;
-      // Skip spans whose text is already processed by an ancestor container (h1-h6, p, button, label, simple a)
-      if (el.tagName === 'SPAN') {
-        const ancestor = el.closest('h1, h2, h3, h4, h5, h6, p, button, label, a');
-        if (ancestor && ancestor !== el) {
-          // If the ancestor is an 'A' card wrapper, that 'A' was skipped above, so do NOT skip its child spans!
-          const isCardLink = ancestor.tagName === 'A' && ancestor.querySelector('img, h3, h2, div');
-          if (!isCardLink) {
-            continue;
-          }
+    // 2. Media & vector elements
+    if (tag === 'IMG') {
+      drawImageElement(ctx, el, r, style);
+      if (isBelow) belowCount++;
+      else aboveCount++;
+    } else if (tag.toLowerCase() === 'svg') {
+      drawSvgElement(ctx, el, r, style);
+      if (isBelow) belowCount++;
+      else aboveCount++;
+    } else if (tag === 'INPUT' || tag === 'TEXTAREA') {
+      const textToShow = el.value || el.placeholder || '';
+      if (textToShow.trim().length > 0) {
+        const isPlaceholder = !el.value && Boolean(el.placeholder);
+        ctx.font = resolveCanvasFont(style);
+        ctx.textAlign = 'left';
+        ctx.fillStyle = isPlaceholder ? 'rgba(148, 163, 184, 0.7)' : (style.color || '#111827');
+        const padLeft = parseFloat(style.paddingLeft) || 8;
+        const padTop = parseFloat(style.paddingTop) || 8;
+        if (tag === 'TEXTAREA') {
+          ctx.textBaseline = 'top';
+          ctx.fillText(textToShow, r.left + padLeft, r.top + padTop);
+        } else {
+          ctx.textBaseline = 'middle';
+          ctx.fillText(textToShow, r.left + padLeft, r.top + r.height * 0.5);
         }
-        // Avoid double-rendering nested spans (e.g. <span><span>View</span></span>)
-        if (el.parentElement && el.parentElement.tagName === 'SPAN') {
-          continue;
-        }
+        if (isBelow) belowCount++;
+        else aboveCount++;
       }
-
-      const r = el.getBoundingClientRect();
-      if (r.bottom < minY || r.top > maxScanY || r.height <= 0 || r.width <= 0) continue;
-      if (!intersectsAnyCluster(r)) continue;
-
-      // Handle INPUT and TEXTAREA placeholder / value rendering
-      if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
-        const inputEl = /** @type {HTMLInputElement|HTMLTextAreaElement} */ (el);
-        const textToShow = inputEl.value || inputEl.placeholder || '';
-        if (textToShow.trim().length > 0) {
-          const isPlaceholder = !inputEl.value && !!inputEl.placeholder;
-          const style = window.getComputedStyle(el);
-          domCacheCtx.save();
-          domCacheCtx.font = resolveCanvasFont(style);
-          domCacheCtx.textAlign = 'left';
-          domCacheCtx.fillStyle = isPlaceholder ? 'rgba(148, 163, 184, 0.7)' : (style.color || '#f1f5f9');
-          const padLeft = parseFloat(style.paddingLeft) || 12;
-          const padTop = parseFloat(style.paddingTop) || 10;
-          if (el.tagName === 'TEXTAREA') {
-            domCacheCtx.textBaseline = 'top';
-            domCacheCtx.fillText(textToShow, r.left + padLeft, r.top + padTop);
-          } else {
-            domCacheCtx.textBaseline = 'middle';
-            domCacheCtx.fillText(textToShow, r.left + padLeft, r.top + r.height * 0.5);
-          }
-          domCacheCtx.restore();
-        }
-        continue;
-      }
-
-      // Collect all text nodes inside this container
-      const textNodes = [];
-      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-      let node;
-      while ((node = walker.nextNode())) {
-        if (node.textContent && node.textContent.trim().length > 0) {
-          textNodes.push(node);
-        }
-      }
-
-      for (let tIdx = 0; tIdx < textNodes.length; tIdx++) {
-        const textNode = textNodes[tIdx];
-        const parent = textNode.parentElement || el;
-        const parentStyle = window.getComputedStyle(parent);
-        const parentCls = typeof parent.className === 'string' ? parent.className : '';
-
-        // Check if this text node is part of a gradient span
-        const isGradient =
-          parentCls.includes('bg-clip-text') ||
-          parentStyle.webkitBackgroundClip === 'text' ||
-          parentStyle.backgroundClip === 'text';
-
-        const lines = range ? getLinesFromTextNode(textNode, range) : null;
+    } else if (range) {
+      // 3. Direct text nodes (supports both solid color and background-clip: text gradients)
+      const fontSize = parseFloat(style.fontSize) || 16;
+      for (let c = 0; c < el.childNodes.length; c++) {
+        const child = el.childNodes[c];
+        if (child.nodeType !== 3 || !child.textContent || !child.textContent.trim()) continue;
+        const lines = getLinesFromTextNode(child, range, r, fontSize);
         if (!lines || lines.length === 0) continue;
 
-        domCacheCtx.save();
-        domCacheCtx.font = resolveCanvasFont(parentStyle);
-        domCacheCtx.textBaseline = 'top';
-        domCacheCtx.textAlign = 'left';
-
-        if ('letterSpacing' in domCacheCtx && parentStyle.letterSpacing && parentStyle.letterSpacing !== 'normal') {
-          domCacheCtx.letterSpacing = parentStyle.letterSpacing;
+        ctx.font = resolveCanvasFont(style);
+        ctx.textBaseline = 'top';
+        ctx.textAlign = 'left';
+        if ('letterSpacing' in ctx && style.letterSpacing && style.letterSpacing !== 'normal') {
+          ctx.letterSpacing = style.letterSpacing;
         }
 
-        const totalChars = isGradient
+        const totalChars = isTextClip && gradSpec
           ? lines.reduce((acc, l) => acc + (l.text ? l.text.length : 0), 0)
           : 0;
         let cumulativeChars = 0;
 
-        for (let lIdx = 0; lIdx < lines.length; lIdx++) {
-          const line = lines[lIdx];
+        const hasUnderline =
+          (style.textDecoration && style.textDecoration.includes('underline')) ||
+          (style.textDecorationLine && style.textDecorationLine.includes('underline'));
+
+        for (let l = 0; l < lines.length; l++) {
+          const line = lines[l];
           const lr = line.rect;
           const lineLen = line.text ? line.text.length : 0;
-          if (lr.bottom < minY || lr.top > maxScanY) {
+          if (lr.bottom < minY || lr.top > maxY) {
             cumulativeChars += lineLen;
             continue;
           }
 
-          if (isGradient) {
-            // Physically accurate multi-line gradient projection:
-            // Slices continuous CSS gradient across wrapped lines so words at the end
-            // of a line do NOT prematurely turn purple when the gradient spans across to the next line!
+          if (isTextClip && gradSpec) {
             const tStart = totalChars > 0 ? cumulativeChars / totalChars : 0;
             const tEnd = totalChars > 0 ? (cumulativeChars + lineLen) / totalChars : 1;
             const lineSpan = Math.max(0.001, tEnd - tStart);
@@ -461,154 +628,40 @@ exports.paintDomSurfaces = function paintDomSurfaces(ctx, dpr, vw, bw, bh, minY,
             const fullVirtualWidth = lineWidth / lineSpan;
             const gradLeft = lr.left - tStart * fullVirtualWidth;
             const gradRight = gradLeft + fullVirtualWidth;
-
-            const grad = domCacheCtx.createLinearGradient(gradLeft, lr.top, gradRight, lr.top);
-            grad.addColorStop(0, '#fb923c');
-            grad.addColorStop(0.5, '#ec4899');
-            grad.addColorStop(1, '#a855f7');
-            domCacheCtx.fillStyle = grad;
+            const textGrad = buildLinearGradient(gradSpec, gradLeft, lr.top, gradRight, lr.bottom, ctx);
+            ctx.fillStyle = textGrad || (isVisibleColor(style.color) ? style.color : '#f1f5f9');
           } else {
-            const col = parentStyle.color;
-            domCacheCtx.fillStyle =
-              col && col.startsWith('rgb') && col !== 'rgba(0, 0, 0, 0)' && col !== 'transparent'
-                ? col
-                : '#f1f5f9';
+            ctx.fillStyle = isVisibleColor(style.color) ? style.color : '#111827';
           }
 
-          domCacheCtx.fillText(line.text, lr.left, lr.top);
-
-          // Support for text-decoration: underline
-          const hasUnderline =
-            parentCls.includes('underline') ||
-            (parentStyle.textDecoration && parentStyle.textDecoration.includes('underline')) ||
-            (parentStyle.textDecorationLine && parentStyle.textDecorationLine.includes('underline'));
+          ctx.fillText(line.text, lr.left, lr.top);
+          if (isBelow) belowCount++;
+          else aboveCount++;
 
           if (hasUnderline) {
-            domCacheCtx.save();
-            domCacheCtx.strokeStyle = domCacheCtx.fillStyle;
-            domCacheCtx.lineWidth = Math.max(1, Math.round((parseFloat(parentStyle.fontSize) || 14) * 0.08));
-            domCacheCtx.beginPath();
+            ctx.save();
+            ctx.strokeStyle = ctx.fillStyle;
+            ctx.lineWidth = Math.max(1, Math.round(fontSize * 0.08));
+            ctx.beginPath();
             const underlineY = Math.round(lr.bottom - 1.5);
-            domCacheCtx.moveTo(lr.left, underlineY);
-            domCacheCtx.lineTo(lr.right, underlineY);
-            domCacheCtx.stroke();
-            domCacheCtx.restore();
+            ctx.moveTo(lr.left, underlineY);
+            ctx.lineTo(lr.right, underlineY);
+            ctx.stroke();
+            ctx.restore();
           }
-
           cumulativeChars += lineLen;
         }
-
-        domCacheCtx.restore();
       }
     }
 
-    // 4. Draw visible inline vector icons (<svg>) across <main> and <footer>
-    const svgEls = document.querySelectorAll('main svg, footer svg');
-    for (let i = 0; i < svgEls.length; i++) {
-      const svg = svgEls[i];
-      const r = svg.getBoundingClientRect();
-      if (r.bottom < minY || r.top > maxScanY || r.width <= 2 || r.height <= 2) continue;
-      if (!intersectsAnyCluster(r)) continue;
-
-      const style = window.getComputedStyle(svg);
-      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue;
-
-      const strokeCol = style.stroke && style.stroke !== 'none' ? style.stroke : (style.color || '#cbd5e1');
-      const fillCol = style.fill && style.fill !== 'none' ? style.fill : 'none';
-
-      let vbW = 24, vbH = 24;
-      const vb = svg.getAttribute('viewBox');
-      if (vb) {
-        const parts = vb.trim().split(/[\s,]+/);
-        if (parts.length === 4) {
-          vbW = parseFloat(parts[2]) || 24;
-          vbH = parseFloat(parts[3]) || 24;
-        }
-      }
-
-      const scaleX = r.width / vbW;
-      const scaleY = r.height / vbH;
-
-      domCacheCtx.save();
-      domCacheCtx.translate(r.left, r.top);
-      domCacheCtx.scale(scaleX, scaleY);
-
-      const paths = svg.querySelectorAll('path, line, polyline, polygon, circle, rect');
-      for (let p = 0; p < paths.length; p++) {
-        const child = paths[p];
-        const tag = child.tagName.toLowerCase();
-        domCacheCtx.beginPath();
-
-        if (tag === 'path') {
-          const d = child.getAttribute('d');
-          if (d && typeof Path2D !== 'undefined') {
-            try {
-              const p2d = new Path2D(d);
-              if (fillCol !== 'none') {
-                domCacheCtx.fillStyle = fillCol;
-                domCacheCtx.fill(p2d);
-              }
-              if (strokeCol !== 'none') {
-                const sw = parseFloat(child.getAttribute('stroke-width') || style.strokeWidth || '2');
-                domCacheCtx.strokeStyle = strokeCol;
-                domCacheCtx.lineWidth = sw;
-                domCacheCtx.lineCap = 'round';
-                domCacheCtx.lineJoin = 'round';
-                domCacheCtx.stroke(p2d);
-              }
-              continue;
-            } catch {
-              // fallback
-            }
-          }
-        } else if (tag === 'line') {
-          const x1 = parseFloat(child.getAttribute('x1') || '0');
-          const y1 = parseFloat(child.getAttribute('y1') || '0');
-          const x2 = parseFloat(child.getAttribute('x2') || '0');
-          const y2 = parseFloat(child.getAttribute('y2') || '0');
-          domCacheCtx.moveTo(x1, y1);
-          domCacheCtx.lineTo(x2, y2);
-        } else if (tag === 'circle') {
-          const cx = parseFloat(child.getAttribute('cx') || '0');
-          const cy = parseFloat(child.getAttribute('cy') || '0');
-          const cr = parseFloat(child.getAttribute('r') || '0');
-          domCacheCtx.arc(cx, cy, cr, 0, Math.PI * 2);
-        }
-
-        if (fillCol !== 'none') {
-          domCacheCtx.fillStyle = fillCol;
-          domCacheCtx.fill();
-        }
-        if (strokeCol !== 'none') {
-          const sw = parseFloat(child.getAttribute('stroke-width') || style.strokeWidth || '2');
-          domCacheCtx.strokeStyle = strokeCol;
-          domCacheCtx.lineWidth = sw;
-          domCacheCtx.lineCap = 'round';
-          domCacheCtx.lineJoin = 'round';
-          domCacheCtx.stroke();
-        }
-      }
-
-      domCacheCtx.restore();
-    }
+    ctx.restore();
   }
-  domCacheCtx.restore();
+
+  aboveCtx.restore();
+  if (belowCtx) belowCtx.restore();
+  return { belowCount, aboveCount };
 }
 
-/**
- * Caches DOM surface cards, typography and images onto a separate offscreen canvas
- * Recomputed ONLY on scroll, resize, or DOM mutations so animation frames take < 0.1ms
- *
- * @param {HTMLCanvasElement} domCacheCanvas
- * @param {CanvasRenderingContext2D} domCacheCtx
- * @param {Set} controllerRegistry
- * @param {number} dpr
- * @param {number} vw
- * @param {number} vh
- * @param {number} bw
- * @param {number} bh
- * @param {Array<{left: number, top: number, right: number, bottom: number}>|null} clusterBoxes
- */
 exports.renderDomSurfacesToCache = function renderDomSurfacesToCache(
   domCacheCanvas,
   domCacheCtx,
@@ -620,9 +673,24 @@ exports.renderDomSurfacesToCache = function renderDomSurfacesToCache(
   bh,
   scanMinY = -40,
   scanMaxY = 0,
-  clusterBoxes = null
+  clusterBoxes = null,
+  domBelowCtx = null,
+  bgCanvas = null
 ) {
-  if (!domCacheCanvas || !domCacheCtx) return;
+  if (!domCacheCanvas || !domCacheCtx) return { belowCount: 0, aboveCount: 0 };
   const effMaxY = scanMaxY > 0 ? scanMaxY : vh + 40;
-  paintDomSurfaces(domCacheCtx, dpr, vw, bw, bh, scanMinY, effMaxY, 0, clusterBoxes);
+  return paintDomSurfaces(
+    domCacheCtx,
+    dpr,
+    vw,
+    bw,
+    bh,
+    scanMinY,
+    effMaxY,
+    0,
+    clusterBoxes,
+    controllerRegistry,
+    domBelowCtx,
+    bgCanvas
+  );
 }

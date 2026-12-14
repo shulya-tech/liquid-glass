@@ -501,8 +501,8 @@ export default function App() {
           el._lgController.setRectPosition(newX, newY);
         }
       }
-      // 2. Instantly update WebGL scissor region: 0.05ms GPU pass
-      redrawStageNow(false);
+      // 2. Coalesce WebGL redraw onto the next vsync rAF tick (prevents Safari compositor desync)
+      scheduleStageRedraw(false);
     };
 
     const handlePointerUp = () => {
