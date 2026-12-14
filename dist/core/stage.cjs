@@ -18,8 +18,11 @@ let stageCanvas = null;
 let stageCtx = null;
 let domCacheCanvas = null;
 let domCacheCtx = null;
+let domBelowCanvas = null;
+let domBelowCtx = null;
 let domCacheDirty = true;
 let domCacheHasContent = false;
+let domBelowHasContent = false;
 
 // Per-z-index WebGL canvas layers: Map<number, { canvas: HTMLCanvasElement, renderer: WebGLGlassRenderer }>
 const zLayers = new Map();
@@ -69,6 +72,8 @@ function ensureStageBuffers(customDpr = 0) {
     stageCtx = stageCanvas.getContext('2d', { alpha: true });
     domCacheCanvas = document.createElement('canvas');
     domCacheCtx = domCacheCanvas.getContext('2d', { alpha: true });
+    domBelowCanvas = document.createElement('canvas');
+    domBelowCtx = domBelowCanvas.getContext('2d', { alpha: true });
   }
 
   if (stageCanvas.width !== bufW || stageCanvas.height !== bufH) {
@@ -77,6 +82,11 @@ function ensureStageBuffers(customDpr = 0) {
     if (domCacheCanvas) {
       domCacheCanvas.width = bufW;
       domCacheCanvas.height = bufH;
+      domCacheDirty = true;
+    }
+    if (domBelowCanvas) {
+      domBelowCanvas.width = bufW;
+      domBelowCanvas.height = bufH;
       domCacheDirty = true;
     }
     stageDirty = true;
@@ -124,7 +134,13 @@ function ensureZLayer(zIndex, bufW, bufH) {
     `;
     canvas.width = w;
     canvas.height = h;
-    document.body.appendChild(canvas);
+    // Insert at the start of body so at the same z-index, the glass element's
+    // own DOM children (logo, links, buttons) always paint crisply on top of the WebGL glass.
+    if (document.body.firstChild) {
+      document.body.insertBefore(canvas, document.body.firstChild);
+    } else {
+      document.body.appendChild(canvas);
+    }
 
     let renderer = null;
     try {
@@ -163,24 +179,6 @@ function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0, clust
   const vh = Math.round(bh / dpr);
   const effMaxY = scanMaxY > 0 ? scanMaxY : vh + 40;
 
-  if (domCacheDirty || !domCacheCanvas) {
-    const painted = renderDomSurfacesToCache(
-      domCacheCanvas,
-      domCacheCtx,
-      controllerRegistry,
-      dpr,
-      vw,
-      vh,
-      bw,
-      bh,
-      scanMinY,
-      effMaxY,
-      clusterBoxes
-    );
-    domCacheHasContent = painted > 0;
-    domCacheDirty = false;
-  }
-
   if (!cachedUserBgCanvas || !cachedUserBgCanvas.isConnected) {
     cachedUserBgCanvas = null;
     const allCanvases = document.querySelectorAll('canvas');
@@ -189,6 +187,7 @@ function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0, clust
       if (
         c === stageCanvas ||
         c === domCacheCanvas ||
+        c === domBelowCanvas ||
         (c.className && String(c.className).includes('lg-')) ||
         c.getAttribute('data-lg-ignore') === 'true'
       ) {
@@ -201,10 +200,32 @@ function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0, clust
     }
   }
 
+  if (domCacheDirty || !domCacheCanvas) {
+    const counts = renderDomSurfacesToCache(
+      domCacheCanvas,
+      domCacheCtx,
+      controllerRegistry,
+      dpr,
+      vw,
+      vh,
+      bw,
+      bh,
+      scanMinY,
+      effMaxY,
+      clusterBoxes,
+      domBelowCtx,
+      cachedUserBgCanvas
+    );
+    domBelowHasContent = counts.belowCount > 0;
+    domCacheHasContent = counts.aboveCount > 0;
+    domCacheDirty = false;
+  }
+
   // Fast path: if no DOM elements intersect the active glass clusters and a full-viewport
   // user background canvas exists, upload that canvas directly to WebGL (zero 2D copy!).
   if (
     !domCacheHasContent &&
+    !domBelowHasContent &&
     cachedUserBgCanvas &&
     cachedUserBgCanvas.width === bw &&
     cachedUserBgCanvas.height === bh
@@ -217,6 +238,10 @@ function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0, clust
   if (bodyBg && bodyBg !== 'transparent') {
     stageCtx.fillStyle = bodyBg;
     stageCtx.fillRect(0, 0, bw, bh);
+  }
+
+  if (domBelowHasContent && domBelowCanvas) {
+    stageCtx.drawImage(domBelowCanvas, 0, 0);
   }
 
   if (cachedUserBgCanvas && cachedUserBgCanvas.width > 0 && cachedUserBgCanvas.height > 0) {
@@ -491,6 +516,7 @@ function renderAllActiveLenses() {
     stageDirty = false;
   } else if (
     !domCacheHasContent &&
+    !domBelowHasContent &&
     cachedUserBgCanvas &&
     cachedUserBgCanvas.isConnected &&
     cachedUserBgCanvas.width === bufW &&
@@ -606,9 +632,14 @@ exports.attachGlobalStageListeners = function attachGlobalStageListeners() {
   }
 
   let scrollRestTimer = null;
+  let lastScrollCacheAt = 0;
   const onScroll = () => {
     for (const ctrl of controllerRegistry) ctrl.invalidateRect();
-    domCacheDirty = true;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (now - lastScrollCacheAt >= 32) {
+      lastScrollCacheAt = now;
+      domCacheDirty = true;
+    }
     stageDirty = true;
     scheduleStageRedraw(true);
 

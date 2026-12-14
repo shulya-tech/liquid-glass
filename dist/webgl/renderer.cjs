@@ -213,6 +213,7 @@ const WebGLGlassRenderer = exports.WebGLGlassRenderer = class WebGLGlassRenderer
     // 1. Upload background source canvas directly to GPU texture (zero-copy Metal direct stream)
     if (sourceCanvas && (sourceCanvasDirty || !this.hasSourceTex)) {
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.sourceTex);
       try {

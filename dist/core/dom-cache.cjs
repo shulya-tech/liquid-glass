@@ -1,7 +1,8 @@
 /**
  * Universal Region-Only DOM Surface Cache Painter
- * Renders visible DOM backgrounds, borders, shadows, transforms, filters, images,
- * typography, and inline SVGs strictly within active glass cluster regions.
+ * Renders visible DOM backgrounds, borders, transforms, filters, images,
+ * gradient/solid typography, and inline SVGs strictly within active glass cluster regions,
+ * split into below-background-canvas and above-background-canvas layers.
  */
 
 function resolveCanvasFont(style) {
@@ -21,43 +22,112 @@ function isVisibleColor(col) {
   return Boolean(col && col !== 'transparent' && col !== 'rgba(0, 0, 0, 0)' && col !== 'none');
 }
 
-function parseLinearGradient(bgImage, r, ctx) {
-  if (!bgImage || !bgImage.includes('linear-gradient')) return null;
+/**
+ * Splits a CSS argument list by top-level commas (preserving nested parens like oklch(...), rgb(...)).
+ */
+function splitTopLevelCommas(str) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if (ch === '(') depth++;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    else if (ch === ',' && depth === 0) {
+      parts.push(str.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  const tail = str.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
+function extractLinearGradientSpec(bgImage) {
+  if (!bgImage || !bgImage.includes('linear-gradient(')) return null;
   const start = bgImage.indexOf('linear-gradient(');
-  if (start === -1) return null;
-  const inner = bgImage.slice(start + 16, bgImage.lastIndexOf(')'));
-  const colorMatches = inner.match(/rgba?\([^)]+\)|#[0-9a-fA-F]{3,8}/g);
-  if (!colorMatches || colorMatches.length < 2) return null;
+  let depth = 0;
+  let end = -1;
+  for (let i = start + 15; i < bgImage.length; i++) {
+    if (bgImage[i] === '(') depth++;
+    else if (bgImage[i] === ')') {
+      depth--;
+      if (depth === 0) {
+        end = i;
+        break;
+      }
+    }
+  }
+  if (end === -1) return null;
+  const inner = bgImage.slice(start + 16, end);
+  const args = splitTopLevelCommas(inner);
+  if (args.length < 2) return null;
 
-  let x0 = r.left;
-  let y0 = r.top;
-  let x1 = r.left;
-  let y1 = r.bottom;
+  let dir = 'to bottom';
+  let stopStartIdx = 0;
+  const first = args[0].toLowerCase();
+  if (first.startsWith('to ') || first.endsWith('deg') || first.endsWith('rad') || first.endsWith('turn')) {
+    dir = first;
+    stopStartIdx = 1;
+  }
 
-  const angleMatch = inner.match(/^(-?[\d.]+)deg/);
-  if (angleMatch) {
-    const rad = ((parseFloat(angleMatch[1]) - 90) * Math.PI) / 180;
-    const cx = r.left + r.width * 0.5;
-    const cy = r.top + r.height * 0.5;
-    const halfDiag = Math.hypot(r.width, r.height) * 0.5;
+  const stops = [];
+  for (let i = stopStartIdx; i < args.length; i++) {
+    const token = args[i];
+    if (!token) continue;
+    // Separate optional trailing percentage/length stop position
+    const pctMatch = token.match(/\s+([\d.]+)%\s*$/);
+    const color = pctMatch ? token.slice(0, pctMatch.index).trim() : token;
+    const pos = pctMatch ? Math.max(0, Math.min(1, parseFloat(pctMatch[1]) / 100)) : null;
+    if (color) stops.push({ color, pos });
+  }
+  if (stops.length < 2) return null;
+
+  // Fill missing stop positions evenly
+  const last = stops.length - 1;
+  for (let i = 0; i < stops.length; i++) {
+    if (stops[i].pos === null) {
+      stops[i].pos = i / last;
+    }
+  }
+  return { dir, stops };
+}
+
+function buildLinearGradient(spec, left, top, right, bottom, ctx) {
+  if (!spec) return null;
+  const w = Math.max(1, right - left);
+  const h = Math.max(1, bottom - top);
+  let x0 = left, y0 = top, x1 = left, y1 = bottom;
+
+  const degMatch = spec.dir.match(/^(-?[\d.]+)deg/);
+  if (degMatch) {
+    const rad = ((parseFloat(degMatch[1]) - 90) * Math.PI) / 180;
+    const cx = left + w * 0.5;
+    const cy = top + h * 0.5;
+    const halfDiag = Math.hypot(w, h) * 0.5;
     x0 = cx - Math.cos(rad) * halfDiag;
     y0 = cy - Math.sin(rad) * halfDiag;
     x1 = cx + Math.cos(rad) * halfDiag;
     y1 = cy + Math.sin(rad) * halfDiag;
-  } else if (inner.includes('to right')) {
-    x0 = r.left; y0 = r.top; x1 = r.right; y1 = r.top;
-  } else if (inner.includes('to left')) {
-    x0 = r.right; y0 = r.top; x1 = r.left; y1 = r.top;
-  } else if (inner.includes('to bottom right')) {
-    x0 = r.left; y0 = r.top; x1 = r.right; y1 = r.bottom;
+  } else if (spec.dir.includes('to right') && spec.dir.includes('bottom')) {
+    x0 = left; y0 = top; x1 = right; y1 = bottom;
+  } else if (spec.dir.includes('to right')) {
+    x0 = left; y0 = top; x1 = right; y1 = top;
+  } else if (spec.dir.includes('to left')) {
+    x0 = right; y0 = top; x1 = left; y1 = top;
+  } else if (spec.dir.includes('to top')) {
+    x0 = left; y0 = bottom; x1 = left; y1 = top;
   }
 
-  const grad = ctx.createLinearGradient(x0, y0, x1, y1);
-  const last = colorMatches.length - 1;
-  for (let i = 0; i < colorMatches.length; i++) {
-    grad.addColorStop(i / last, colorMatches[i]);
+  try {
+    const grad = ctx.createLinearGradient(x0, y0, x1, y1);
+    for (let i = 0; i < spec.stops.length; i++) {
+      grad.addColorStop(spec.stops[i].pos, spec.stops[i].color);
+    }
+    return grad;
+  } catch {
+    return null;
   }
-  return grad;
 }
 
 function applyElementTransform(ctx, style, r) {
@@ -85,22 +155,35 @@ function applyElementTransform(ctx, style, r) {
   }
 }
 
-function getLinesFromTextNode(textNode, range) {
+function getLinesFromTextNode(textNode, range, parentRect, fontSize) {
   const fullText = textNode.textContent || '';
-  if (!fullText.trim()) return [];
+  const trimmed = fullText.trim();
+  if (!trimmed) return [];
+
+  // Fast path for single-line text nodes (avoids expensive Range.getClientRects in Safari)
+  if (!fullText.includes('\n') && parentRect && parentRect.height <= fontSize * 1.85) {
+    try {
+      range.selectNodeContents(textNode);
+      const rect = range.getBoundingClientRect();
+      if (rect && rect.width > 0 && rect.height > 0) {
+        return [{ text: trimmed, rect }];
+      }
+    } catch {
+      return [{ text: trimmed, rect: parentRect }];
+    }
+  }
 
   try {
     range.selectNodeContents(textNode);
     const rects = range.getClientRects();
     if (rects.length === 0) {
-      const pRect = textNode.parentElement ? textNode.parentElement.getBoundingClientRect() : null;
-      if (pRect && pRect.width > 0 && pRect.height > 0) {
-        return [{ text: fullText.trim(), rect: pRect }];
+      if (parentRect && parentRect.width > 0 && parentRect.height > 0) {
+        return [{ text: trimmed, rect: parentRect }];
       }
       return [];
     }
     if (rects.length === 1) {
-      return [{ text: fullText.trim(), rect: rects[0] }];
+      return [{ text: trimmed, rect: rects[0] }];
     }
 
     const parts = fullText.split(/(\s+)/);
@@ -161,8 +244,7 @@ function getLinesFromTextNode(textNode, range) {
     }
     return lines;
   } catch {
-    const r = textNode.parentElement ? textNode.parentElement.getBoundingClientRect() : null;
-    return r ? [{ text: fullText.trim(), rect: r }] : [];
+    return parentRect ? [{ text: trimmed, rect: parentRect }] : [];
   }
 }
 
@@ -313,16 +395,34 @@ function drawSvgElement(ctx, svg, r, style) {
   ctx.restore();
 }
 
+function getEffectiveZIndex(el) {
+  let curr = el;
+  while (curr && curr !== document.documentElement) {
+    const z = parseInt(window.getComputedStyle(curr).zIndex, 10);
+    if (!Number.isNaN(z)) return z;
+    curr = curr.parentElement;
+  }
+  return 0;
+}
+
+function isElementBelowBgCanvas(el, elZ, bgCanvas, bgCanvasZ) {
+  if (!bgCanvas) return false;
+  if (el.contains(bgCanvas)) return true;
+  if (elZ !== bgCanvasZ) return elZ < bgCanvasZ;
+  const pos = el.compareDocumentPosition(bgCanvas);
+  return Boolean(pos & Node.DOCUMENT_POSITION_FOLLOWING);
+}
+
 const SKIP_TAGS = new Set([
   'SCRIPT', 'STYLE', 'LINK', 'META', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'TITLE', 'BR', 'HR', 'CANVAS'
 ]);
 
 /**
- * Paints visible DOM elements intersecting [minY, maxY] and clusterBoxes into ctx
- * using their true computed CSS styles (radius, colors, gradients, opacity, filter, transform).
+ * Paints visible DOM elements intersecting [minY, maxY] and clusterBoxes into
+ * belowCtx (behind bgCanvas) and aboveCtx (in front of bgCanvas).
  */
 exports.paintDomSurfaces = function paintDomSurfaces(
-  ctx,
+  aboveCtx,
   dpr,
   vw,
   bw,
@@ -331,23 +431,30 @@ exports.paintDomSurfaces = function paintDomSurfaces(
   maxY,
   originY,
   clusterBoxes = null,
-  controllerRegistry = null
+  controllerRegistry = null,
+  belowCtx = null,
+  bgCanvas = null
 ) {
-  if (typeof document === 'undefined' || !document.body) return;
+  if (typeof document === 'undefined' || !document.body) return { belowCount: 0, aboveCount: 0 };
 
-  ctx.clearRect(0, 0, bw, bh);
-  ctx.save();
-  ctx.scale(dpr, dpr);
-  ctx.translate(0, -originY);
-
-  if (clusterBoxes && clusterBoxes.length > 0) {
-    ctx.beginPath();
-    for (let b = 0; b < clusterBoxes.length; b++) {
-      const box = clusterBoxes[b];
-      ctx.rect(box.left, box.top - originY, box.right - box.left, box.bottom - box.top);
+  const initCtx = (c) => {
+    if (!c) return;
+    c.clearRect(0, 0, bw, bh);
+    c.save();
+    c.scale(dpr, dpr);
+    c.translate(0, -originY);
+    if (clusterBoxes && clusterBoxes.length > 0) {
+      c.beginPath();
+      for (let b = 0; b < clusterBoxes.length; b++) {
+        const box = clusterBoxes[b];
+        c.rect(box.left, box.top - originY, box.right - box.left, box.bottom - box.top);
+      }
+      c.clip();
     }
-    ctx.clip();
-  }
+  };
+
+  initCtx(aboveCtx);
+  initCtx(belowCtx);
 
   const intersectsAnyCluster = (r) => {
     if (!clusterBoxes || clusterBoxes.length === 0) return true;
@@ -366,16 +473,24 @@ exports.paintDomSurfaces = function paintDomSurfaces(
       if (ctrl && ctrl.element) glassElements.add(ctrl.element);
     }
   }
+  const isGlassOrDescendant = (node) => {
+    for (const g of glassElements) {
+      if (g === node || g.contains(node)) return true;
+    }
+    return false;
+  };
 
+  const bgCanvasZ = bgCanvas ? getEffectiveZIndex(bgCanvas) : -9999;
   const range = typeof document.createRange === 'function' ? document.createRange() : null;
   const allEls = document.body.querySelectorAll('*');
-  let paintedCount = 0;
+  let belowCount = 0;
+  let aboveCount = 0;
 
   for (let i = 0; i < allEls.length; i++) {
     const el = allEls[i];
     const tag = el.tagName;
     if (SKIP_TAGS.has(tag)) continue;
-    if (glassElements.has(el)) continue;
+    if (isGlassOrDescendant(el)) continue;
     if (el.getAttribute('data-lg-ignore') === 'true') continue;
     if (tag !== 'svg' && el.closest && el.closest('svg')) continue;
 
@@ -390,6 +505,11 @@ exports.paintDomSurfaces = function paintDomSurfaces(
     const opacity = parseFloat(style.opacity);
     if (opacity === 0) continue;
 
+    const elZ = parseInt(style.zIndex, 10);
+    const effZ = Number.isNaN(elZ) ? 0 : elZ;
+    const isBelow = belowCtx && bgCanvas && isElementBelowBgCanvas(el, effZ, bgCanvas, bgCanvasZ);
+    const ctx = isBelow ? belowCtx : aboveCtx;
+
     ctx.save();
     if (opacity < 1) {
       ctx.globalAlpha *= opacity;
@@ -399,10 +519,16 @@ exports.paintDomSurfaces = function paintDomSurfaces(
     }
     applyElementTransform(ctx, style, r);
 
-    // 1. Background, box-shadow & border
+    const isTextClip =
+      style.webkitBackgroundClip === 'text' ||
+      style.backgroundClip === 'text';
+
+    const gradSpec = extractLinearGradientSpec(style.backgroundImage);
+
+    // 1. Background & border (skip background fill when background-clip: text is active)
     const compBg = style.backgroundColor;
-    const bgGrad = parseLinearGradient(style.backgroundImage, r, ctx);
-    const hasBg = bgGrad !== null || isVisibleColor(compBg);
+    const bgGrad = !isTextClip ? buildLinearGradient(gradSpec, r.left, r.top, r.right, r.bottom, ctx) : null;
+    const hasBg = !isTextClip && (bgGrad !== null || isVisibleColor(compBg));
     const bWidth = parseFloat(style.borderTopWidth) || 0;
     const bStyle = style.borderTopStyle;
     const bColor = style.borderTopColor;
@@ -420,23 +546,27 @@ exports.paintDomSurfaces = function paintDomSurfaces(
       if (hasBg) {
         ctx.fillStyle = bgGrad || compBg;
         ctx.fill();
-        paintedCount++;
+        if (isBelow) belowCount++;
+        else aboveCount++;
       }
       if (hasBorder) {
         ctx.lineWidth = bWidth;
         ctx.strokeStyle = bColor;
         ctx.stroke();
-        paintedCount++;
+        if (isBelow) belowCount++;
+        else aboveCount++;
       }
     }
 
     // 2. Media & vector elements
     if (tag === 'IMG') {
       drawImageElement(ctx, el, r, style);
-      paintedCount++;
+      if (isBelow) belowCount++;
+      else aboveCount++;
     } else if (tag.toLowerCase() === 'svg') {
       drawSvgElement(ctx, el, r, style);
-      paintedCount++;
+      if (isBelow) belowCount++;
+      else aboveCount++;
     } else if (tag === 'INPUT' || tag === 'TEXTAREA') {
       const textToShow = el.value || el.placeholder || '';
       if (textToShow.trim().length > 0) {
@@ -453,13 +583,16 @@ exports.paintDomSurfaces = function paintDomSurfaces(
           ctx.textBaseline = 'middle';
           ctx.fillText(textToShow, r.left + padLeft, r.top + r.height * 0.5);
         }
+        if (isBelow) belowCount++;
+        else aboveCount++;
       }
     } else if (range) {
-      // 3. Direct text nodes of this element in exact DOM paint order
+      // 3. Direct text nodes (supports both solid color and background-clip: text gradients)
+      const fontSize = parseFloat(style.fontSize) || 16;
       for (let c = 0; c < el.childNodes.length; c++) {
         const child = el.childNodes[c];
         if (child.nodeType !== 3 || !child.textContent || !child.textContent.trim()) continue;
-        const lines = getLinesFromTextNode(child, range);
+        const lines = getLinesFromTextNode(child, range, r, fontSize);
         if (!lines || lines.length === 0) continue;
 
         ctx.font = resolveCanvasFont(style);
@@ -468,7 +601,11 @@ exports.paintDomSurfaces = function paintDomSurfaces(
         if ('letterSpacing' in ctx && style.letterSpacing && style.letterSpacing !== 'normal') {
           ctx.letterSpacing = style.letterSpacing;
         }
-        ctx.fillStyle = isVisibleColor(style.color) ? style.color : '#111827';
+
+        const totalChars = isTextClip && gradSpec
+          ? lines.reduce((acc, l) => acc + (l.text ? l.text.length : 0), 0)
+          : 0;
+        let cumulativeChars = 0;
 
         const hasUnderline =
           (style.textDecoration && style.textDecoration.includes('underline')) ||
@@ -477,13 +614,34 @@ exports.paintDomSurfaces = function paintDomSurfaces(
         for (let l = 0; l < lines.length; l++) {
           const line = lines[l];
           const lr = line.rect;
-          if (lr.bottom < minY || lr.top > maxY) continue;
+          const lineLen = line.text ? line.text.length : 0;
+          if (lr.bottom < minY || lr.top > maxY) {
+            cumulativeChars += lineLen;
+            continue;
+          }
+
+          if (isTextClip && gradSpec) {
+            const tStart = totalChars > 0 ? cumulativeChars / totalChars : 0;
+            const tEnd = totalChars > 0 ? (cumulativeChars + lineLen) / totalChars : 1;
+            const lineSpan = Math.max(0.001, tEnd - tStart);
+            const lineWidth = Math.max(10, lr.right - lr.left);
+            const fullVirtualWidth = lineWidth / lineSpan;
+            const gradLeft = lr.left - tStart * fullVirtualWidth;
+            const gradRight = gradLeft + fullVirtualWidth;
+            const textGrad = buildLinearGradient(gradSpec, gradLeft, lr.top, gradRight, lr.bottom, ctx);
+            ctx.fillStyle = textGrad || (isVisibleColor(style.color) ? style.color : '#f1f5f9');
+          } else {
+            ctx.fillStyle = isVisibleColor(style.color) ? style.color : '#111827';
+          }
+
           ctx.fillText(line.text, lr.left, lr.top);
-          paintedCount++;
+          if (isBelow) belowCount++;
+          else aboveCount++;
+
           if (hasUnderline) {
             ctx.save();
             ctx.strokeStyle = ctx.fillStyle;
-            ctx.lineWidth = Math.max(1, Math.round((parseFloat(style.fontSize) || 14) * 0.08));
+            ctx.lineWidth = Math.max(1, Math.round(fontSize * 0.08));
             ctx.beginPath();
             const underlineY = Math.round(lr.bottom - 1.5);
             ctx.moveTo(lr.left, underlineY);
@@ -491,6 +649,7 @@ exports.paintDomSurfaces = function paintDomSurfaces(
             ctx.stroke();
             ctx.restore();
           }
+          cumulativeChars += lineLen;
         }
       }
     }
@@ -498,8 +657,9 @@ exports.paintDomSurfaces = function paintDomSurfaces(
     ctx.restore();
   }
 
-  ctx.restore();
-  return paintedCount;
+  aboveCtx.restore();
+  if (belowCtx) belowCtx.restore();
+  return { belowCount, aboveCount };
 }
 
 exports.renderDomSurfacesToCache = function renderDomSurfacesToCache(
@@ -513,9 +673,11 @@ exports.renderDomSurfacesToCache = function renderDomSurfacesToCache(
   bh,
   scanMinY = -40,
   scanMaxY = 0,
-  clusterBoxes = null
+  clusterBoxes = null,
+  domBelowCtx = null,
+  bgCanvas = null
 ) {
-  if (!domCacheCanvas || !domCacheCtx) return 0;
+  if (!domCacheCanvas || !domCacheCtx) return { belowCount: 0, aboveCount: 0 };
   const effMaxY = scanMaxY > 0 ? scanMaxY : vh + 40;
   return paintDomSurfaces(
     domCacheCtx,
@@ -527,6 +689,8 @@ exports.renderDomSurfacesToCache = function renderDomSurfacesToCache(
     effMaxY,
     0,
     clusterBoxes,
-    controllerRegistry
+    controllerRegistry,
+    domBelowCtx,
+    bgCanvas
   );
 }
