@@ -20,6 +20,11 @@ export interface LiquidGlassOptions {
   frosted?: number;
 
   /**
+   * Enable organic liquid surface merging with nearby elements (default: true).
+   */
+  fusion?: boolean;
+
+  /**
    * Proximity distance threshold in pixels for liquid fusion bridging (default: 88).
    * Elements with the same z-index coalesce automatically when within this distance.
    */
