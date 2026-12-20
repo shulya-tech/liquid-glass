@@ -7,7 +7,7 @@
 [![Frameworks](https://img.shields.io/badge/Frameworks-React%20%7C%20Vue%20%7C%20Svelte%20%7C%20Angular%20%7C%20Solid-af52de?style=flat-square)](#framework-integrations)
 [![License: MIT](https://img.shields.io/badge/License-MIT-black?style=flat-square)](https://github.com/shulya-tech/liquid-glass/blob/main/LICENSE)
 
-**`@shulya/liquid-glass`** is an ultra-fast, hardware-accelerated optical liquid glass engine for modern web applications. Turn any HTML container, card, navigation bar, modal, or interactive element into realistic, refractive **Liquid Glass** with real-time controls over **`rim`**, **`ior`**, **`height`**, **`frosted`**, and organic **`fusion`** (liquid surface merging).
+**`@shulya/liquid-glass`** is an ultra-fast, hardware-accelerated optical liquid glass engine for modern web applications. Turn any HTML container, card, navigation bar, modal, or interactive element into realistic, refractive **Liquid Glass** with real-time controls over **`rim`**, **`ior`**, **`height`**, **`frosted`**, and organic **`fusionDistance`** (liquid surface merging across shared `zIndex` layers).
 
 - **Live Interactive Demo:** [https://liquid.shulya.tech](https://liquid.shulya.tech)
 - **NPM Package:** [https://www.npmjs.com/package/@shulya/liquid-glass](https://www.npmjs.com/package/@shulya/liquid-glass)
@@ -51,8 +51,8 @@ Here is how `@shulya/liquid-glass` compares:
 2. **Empirical Optical Calibration Matrix (Hardware LUT)**  
    Optical refraction, chromatic dispersion (wavelength-dependent index of refraction), specular rim sheen, and edge glints are pre-computed into a 256-point calibration matrix (`tables/optical_calibration_matrix.xlsx`). On the GPU, these are read via a 1-pixel bilinear LUT texture in a **single clock cycle**.
 
-3. **Singularity-Free Liquid Coalescence (`fusion`)**  
-   When two or more glass elements come close, surface tension pulls them into a single, seamless liquid meniscus. Our analytical $C^1$-continuous bridging formula prevents neck erosion, while gradient-proportional deflection eliminates ray crossing, singularities, and visual tears.
+3. **Singularity-Free Liquid Coalescence (`fusionDistance` + `zIndex`)**  
+   When two or more glass elements sharing the same `zIndex` come within `fusionDistance`, surface tension pulls them into a single, seamless liquid meniscus. Our analytical $C^1$-continuous bridging formula prevents neck erosion, while gradient-proportional deflection eliminates ray crossing, singularities, and visual tears.
 
 4. **Guaranteed Universal Compatibility (Seamless Fallback)**  
    If WebGL is unavailable, blocked by security policies, or loses its context, the engine automatically and silently falls back to its optimized 2D Canvas pipeline with pre-computed `Float32Array` TypedArray LUTs. Your UI never goes black.
@@ -60,8 +60,8 @@ Here is how `@shulya/liquid-glass` compares:
 5. **0% Load When Idle (Energy Efficient)**  
    The rendering loop is strictly demand-driven via `requestAnimationFrame`. When elements are stationary, **CPU and GPU usage is exactly 0%**—no background animation timers or unnecessary repaint cycles.
 
-6. **Adaptive Mobile DPR Optimization**  
-   Modern smartphones have ultra-dense 400+ PPI displays (DPR 3.0+). Rendering millions of refractive pixels at DPR 3.0 saturates mobile GPU memory buses. Our adaptive DPR manager intelligently caps mobile DPR to 1.5, preserving razor-sharp optical clarity while guaranteeing rock-solid 60–120 FPS.
+6. **Adaptive DPR Optimization**  
+   Modern smartphones have ultra-dense 400+ PPI displays (DPR 3.0+). Rendering millions of refractive pixels at DPR 3.0 saturates mobile GPU memory buses. By default (`dpr: 0`), the engine automatically selects `1.5` for compact UI elements and `1.0` for wide surfaces (`>= 700px`), and accepts custom `dpr` overrides (`0.5–3.0`) for fine-grained Retina tuning.
 
 ---
 
@@ -97,10 +97,10 @@ npm run dev
 ```
 
 Open **`http://localhost:5173`** to test:
-- Dragging glass bodies across gradients, text, and patterns.
-- Bringing shapes together to observe organic liquid fusion (`fusion`).
-- Toggling between **WebGL (GPU)** and **Canvas (CPU)** backends in real time.
-- Adjusting **`Bevel Rim`**, **`Refraction (IOR)`**, **`Thickness`**, and **`Frosted Blur`**.
+- Dragging glass bodies across gradients, text, and patterns with zero-overhead `scheduleStageRedraw(false)` tracking.
+- Bringing shapes together to observe organic liquid fusion (`fusionDistance` on shared `zIndex`).
+- Adaptive Retina DPR scaling (`computeOptimalDpr`) across desktop and high-DPR mobile devices.
+- Adjusting **`Bevel Rim`**, **`Refraction (IOR)`**, **`Thickness (Height)`**, and **`Frosted Glass`**.
 
 ---
 
@@ -116,7 +116,8 @@ Every component, hook, directive, and controller accepts the following configura
 | **`frosted`** | `number` | **`0`** | `0` | `32` | Hardware Gaussian surface diffusion radius in `px` (`0` = crystal clear, `>0` = frosted satin glass). Always prefer over CSS `backdrop-filter`. |
 | **`fusionDistance`** | `number` | **`88`** | `10` | `200` | Distance threshold (in `px`) for liquid bridge formation between adjacent elements sharing the same `z-index`. |
 | **`zIndex`** | `number` | `auto` | — | — | Layer index controlling stacking order and liquid merging. Elements with the **exact same `z-index` automatically fuse** like physical liquid drops; elements with different `z-index` slide independently as separate optical layers. |
-| **`dpr`** | `number` | **`0`** | `0.5` | `3.0` | Custom device pixel ratio override (`0` = automatic adaptive DPR). |
+| **`dpr`** | `number` | **`0`** | `0.5` | `3.0` | Custom device pixel ratio override (`0` = automatic: `1.5` for compact elements, `1.0` for elements `>= 700px` wide). |
+| **`enabled`** | `boolean` | **`true`** | — | — | Dynamically enable or pause the Liquid Glass optical effect. |
 | **`borderRadius`** | `number \| null` | `null` | `0` | `999` | Optional corner radius override in `px` (inherits CSS `border-radius` by default). |
 
 Constants `OPTICAL_DEFAULTS` and `OPTICAL_LIMITS` are exported from every package entry point.
@@ -137,7 +138,8 @@ export function GlassCard() {
       ior={1.46}
       height={18}
       frosted={0}
-      fusion={true}
+      fusionDistance={88}
+      zIndex={20}
       className="p-6 rounded-3xl"
     >
       <h2>Liquid Glass Card</h2>
@@ -153,7 +155,7 @@ export function StaticNavbar() {
     ior: 1.46,
     height: 18,
     frosted: 8,
-    fusion: false, // optimize isolated navbars
+    zIndex: 50, // distinct z-index isolates the navbar from other glass layers
   });
 
   return (
@@ -184,7 +186,8 @@ const frosted = ref(0);
     :ior="ior"
     :height="18"
     :frosted="frosted"
-    :fusion="true"
+    :fusion-distance="88"
+    :z-index="20"
     class="glass-box"
   >
     <h3>Vue Liquid Glass</h3>
@@ -197,7 +200,7 @@ const frosted = ref(0);
       ior: 1.46,
       height: 18,
       frosted: 0,
-      fusion: false,
+      zIndex: 50,
     }"
   >
     Isolated Glass Panel
@@ -217,12 +220,12 @@ const frosted = ref(0);
   let ior = 1.46;
   let height = 18;
   let frosted = 0;
-  let fusion = true;
+  let fusionDistance = 88;
 </script>
 
 <div
   class="glass-panel"
-  use:liquidGlass={{ rim, ior, height, frosted, fusion }}
+  use:liquidGlass={{ rim, ior, height, frosted, fusionDistance }}
 >
   <h3>Svelte Liquid Glass</h3>
 </div>
@@ -264,7 +267,8 @@ export class GlassCardComponent implements AfterViewInit, OnDestroy {
       ior: 1.46,
       height: 18,
       frosted: 0,
-      fusion: true,
+      fusionDistance: 88,
+      zIndex: 20,
     });
   }
 
@@ -297,7 +301,7 @@ export function SolidGlassDemo() {
         ior: ior(),
         height: 18,
         frosted: 0,
-        fusion: true,
+        fusionDistance: 88,
       })}
     >
       <h3>SolidJS Liquid Glass</h3>
@@ -323,7 +327,8 @@ const glass = createLiquidGlass("#my-card", {
   ior: 1.46,
   height: 18,
   frosted: 0,
-  fusion: true,
+  fusionDistance: 88,
+  zIndex: 20,
 });
 
 // Dynamically update parameters:
