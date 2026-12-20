@@ -15,16 +15,16 @@ This directory contains a complete **React + Vite** application demonstrating th
 ## Overview
 
 - **Three Draggable `<LiquidGlass>` Components:**
-  - **Capsule Slider (`136 × 74 px`, radius `37 px`)** positioned over a green switch track.
-  - **Rounded Rectangle (`196 × 116 px`, radius `22 px`)** positioned over an electric blue gradient card.
-  - **Circular Lens (`112 × 112 px`, radius `56 px`)** positioned over a warm sunset sphere.
-- **High-Contrast Optical Stage:** Features a fine `56 px` architectural hairline grid, a thin diagonal rainbow ribbon, high-contrast black/white stripes, and centered `"Shulya"` typography to inspect edge refraction, chromatic dispersion, and specular bevel highlights.
+  - **Capsule Slider (`186 × 108 px`, radius `54 px` on desktop / `160 × 90 px` on mobile)** positioned over a green switch track.
+  - **Rounded Rectangle (`270 × 160 px`, radius `26 px` on desktop / `190 × 110 px` on mobile)** positioned near the top-right.
+  - **Circular Lens (`150 × 150 px`, radius `75 px` on desktop / `120 × 120 px` on mobile)** positioned near the bottom-left.
+- **High-Contrast Animated Optical Stage:** Features a fine `80 px` architectural hairline grid, floating ambient glowing orbs, a green pill switch track, a rainbow gradient ribbon, an electric blue capsule, high-contrast black/white stripes, and centered `"Shulya"` typography to inspect real-time refraction, chromatic dispersion, and specular bevel highlights.
 - **Liquid Surface Coalescence:** Drag any two or all three `<LiquidGlass>` elements close together to observe real-time liquid bridge coalescence powered by the precomputed empirical lookup tables (`_T0`–`_T4`). Elements on the same `z-index` merge naturally into a single organic drop when within `fusionDistance` (default `88 px`).
 - **Live React State Controls:**
-  - **Bevel Width (`rim`):** `6–32 px` (default `16 px`)
+  - **Bevel Rim (`rim`):** `6–32 px` (default `16 px`)
   - **Refraction (`ior`):** `1.10–1.70` (default `1.46`)
-  - **Thickness (`height`):** `6–34 px` (default `18 px`)
-  - **Frosted Blur (`frosted`):** `0–30 px` (default `0 px`)
+  - **Thickness (Height) (`height`):** `6–34 px` (default `18 px`)
+  - **Frosted Glass (`frosted`):** `0–30 px` (default `0 px`)
 
 ## Getting Started
 
