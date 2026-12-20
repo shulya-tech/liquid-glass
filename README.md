@@ -286,6 +286,9 @@ export function SolidGlassDemo() {
   const [rim, setRim] = createSignal(16);
   const [ior, setIor] = createSignal(1.46);
 
+  // Prevents TypeScript / IDEs from marking the directive import as unused
+  false && liquidGlass;
+
   return (
     <div
       class="glass-card"
