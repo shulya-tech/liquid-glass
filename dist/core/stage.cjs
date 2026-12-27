@@ -305,7 +305,7 @@ function ensureViewportObserver() {
         scheduleStageRedraw(true);
       }
     },
-    { rootMargin: '200px' }
+    { rootMargin: '450px' }
   );
   return viewportObserver;
 }
@@ -590,7 +590,7 @@ function renderAllActiveLenses() {
   let activeDpr = 0;
 
   for (const ctrl of controllerRegistry) {
-    if (!ctrl._mounted || !ctrl.enabled || !ctrl.element || ctrl._inViewport === false) {
+    if (!ctrl._mounted || !ctrl.enabled || !ctrl.element) {
       continue;
     }
     const r = ctrl.getRect ? ctrl.getRect() : ctrl.element.getBoundingClientRect();
@@ -1346,7 +1346,7 @@ exports.attachGlobalStageListeners = function attachGlobalStageListeners() {
     if (controllerRegistry.size > 0 && hasLiveBackgroundCanvas()) {
       let anyVisible = false;
       for (const ctrl of controllerRegistry) {
-        if (ctrl._mounted && ctrl.enabled && ctrl._inViewport !== false) {
+        if (ctrl._mounted && ctrl.enabled) {
           anyVisible = true;
           break;
         }
