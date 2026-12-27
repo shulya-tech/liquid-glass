@@ -593,6 +593,23 @@ function renderAllActiveLenses() {
     if (!ctrl._mounted || !ctrl.enabled || !ctrl.element) {
       continue;
     }
+    let inActiveScroll = false;
+    if (activeScrollContainers.size > 0) {
+      if (ctrl._scrollContainer && activeScrollContainers.has(ctrl._scrollContainer)) {
+        inActiveScroll = true;
+      } else if (ctrl._inViewport === false) {
+        for (const sc of activeScrollContainers.keys()) {
+          if (sc.contains(ctrl.element)) {
+            ctrl._scrollContainer = sc;
+            inActiveScroll = true;
+            break;
+          }
+        }
+      }
+    }
+    if (ctrl._inViewport === false && !inActiveScroll) {
+      continue;
+    }
     const r = ctrl.getRect ? ctrl.getRect() : ctrl.element.getBoundingClientRect();
     if (!r || r.width <= 4 || r.height <= 4) continue;
     const margin = (ctrl.options.fusionDistance ?? DEFAULT_FUSION_DISTANCE) > 0 ? DEFAULT_FUSION_DISTANCE : 0;
@@ -619,6 +636,9 @@ function renderAllActiveLenses() {
     }
     if (ctrl.options.dpr > 0 && activeDpr === 0) {
       activeDpr = ctrl.options.dpr;
+    }
+    if (inActiveScroll) {
+      ctrl._inViewport = true;
     }
     visible.push({ ctrl, rect: r, clipRect });
   }

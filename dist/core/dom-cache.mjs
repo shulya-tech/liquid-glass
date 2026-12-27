@@ -336,10 +336,50 @@ function drawImageElement(ctx, img, r, style) {
   }
 }
 
-function drawSvgElement(ctx, svg, r, style) {
-  const strokeCol = style.stroke && style.stroke !== 'none' ? style.stroke : (style.color || 'currentColor');
-  const fillCol = style.fill && style.fill !== 'none' ? style.fill : 'none';
+function resolveSvgPaint(raw, svg, vbW, vbH, fallbackColor) {
+  if (!raw || raw === 'none' || raw === 'transparent') return 'none';
+  if (raw === 'currentColor') return fallbackColor || 'none';
+  if (raw.startsWith('url(')) {
+    const m = raw.match(/url\(\s*["']?#([^"')]+)["']?\s*\)/);
+    if (m && svg && typeof svg.querySelector === 'function') {
+      const gradEl = svg.querySelector(`[id="${m[1]}"]`);
+      if (gradEl) {
+        const stops = gradEl.querySelectorAll('stop');
+        if (stops.length >= 2) {
+          return { gradEl, stops, vbW, vbH };
+        }
+        if (stops.length === 1) {
+          return stops[0].getAttribute('stop-color') || fallbackColor || 'none';
+        }
+      }
+    }
+    return fallbackColor || 'none';
+  }
+  return raw;
+}
 
+function toCanvasStyle(ctx, paint) {
+  if (!paint || paint === 'none') return null;
+  if (typeof paint === 'string') return paint;
+  const { gradEl, stops, vbW, vbH } = paint;
+  const x1 = parseFloat(gradEl.getAttribute('x1') || '0') || 0;
+  const y1 = parseFloat(gradEl.getAttribute('y1') || '0') || 0;
+  const x2Attr = gradEl.getAttribute('x2');
+  const y2Attr = gradEl.getAttribute('y2');
+  const x2 = x2Attr !== null ? (x2Attr.includes('%') ? (parseFloat(x2Attr) / 100) * vbW : parseFloat(x2Attr)) : vbW;
+  const y2 = y2Attr !== null ? (y2Attr.includes('%') ? (parseFloat(y2Attr) / 100) * vbH : parseFloat(y2Attr)) : 0;
+  const g = ctx.createLinearGradient(x1, y1, x2, y2);
+  for (let i = 0; i < stops.length; i++) {
+    const s = stops[i];
+    const offRaw = s.getAttribute('offset') || '0';
+    const off = offRaw.includes('%') ? parseFloat(offRaw) / 100 : parseFloat(offRaw);
+    const col = s.getAttribute('stop-color') || '#ffffff';
+    g.addColorStop(Math.max(0, Math.min(1, Number.isNaN(off) ? 0 : off)), col);
+  }
+  return g;
+}
+
+function drawSvgElement(ctx, svg, r, style) {
   let vbW = 24;
   let vbH = 24;
   const vb = svg.getAttribute('viewBox');
@@ -351,6 +391,22 @@ function drawSvgElement(ctx, svg, r, style) {
     }
   }
 
+  const svgAttrStroke = svg.getAttribute('stroke');
+  const svgAttrFill = svg.getAttribute('fill');
+  const baseStroke =
+    svgAttrStroke ||
+    (style.stroke && style.stroke !== 'none' ? style.stroke : (style.color || 'currentColor'));
+  const hasExplicitStroke = Boolean(
+    (svgAttrStroke && svgAttrStroke !== 'none') ||
+    (style.stroke && style.stroke !== 'none')
+  );
+  const baseFill =
+    svgAttrFill !== null
+      ? svgAttrFill
+      : (style.fill && style.fill !== 'none' && !(hasExplicitStroke && style.fill === 'rgb(0, 0, 0)')
+          ? style.fill
+          : 'none');
+
   ctx.save();
   ctx.translate(r.left, r.top);
   ctx.scale(r.width / vbW, r.height / vbH);
@@ -359,6 +415,25 @@ function drawSvgElement(ctx, svg, r, style) {
   for (let p = 0; p < paths.length; p++) {
     const child = paths[p];
     const tag = child.tagName.toLowerCase();
+    const rawChildStroke = child.getAttribute('stroke');
+    const rawChildFill = child.getAttribute('fill');
+    const effStroke = resolveSvgPaint(
+      rawChildStroke !== null ? rawChildStroke : baseStroke,
+      svg,
+      vbW,
+      vbH,
+      style.color
+    );
+    const effFill = resolveSvgPaint(
+      rawChildFill !== null ? rawChildFill : baseFill,
+      svg,
+      vbW,
+      vbH,
+      style.color
+    );
+    const fillStyle = toCanvasStyle(ctx, effFill);
+    const strokeStyle = toCanvasStyle(ctx, effStroke);
+
     ctx.beginPath();
 
     if (tag === 'path') {
@@ -366,12 +441,12 @@ function drawSvgElement(ctx, svg, r, style) {
       if (d && typeof Path2D !== 'undefined') {
         try {
           const p2d = new Path2D(d);
-          if (fillCol !== 'none') {
-            ctx.fillStyle = fillCol;
+          if (fillStyle) {
+            ctx.fillStyle = fillStyle;
             ctx.fill(p2d);
           }
-          if (strokeCol !== 'none') {
-            ctx.strokeStyle = strokeCol;
+          if (strokeStyle) {
+            ctx.strokeStyle = strokeStyle;
             ctx.lineWidth = parseFloat(child.getAttribute('stroke-width') || style.strokeWidth || '2');
             ctx.lineCap = 'round';
             ctx.lineJoin = 'round';
@@ -402,12 +477,12 @@ function drawSvgElement(ctx, svg, r, style) {
       );
     }
 
-    if (fillCol !== 'none') {
-      ctx.fillStyle = fillCol;
+    if (fillStyle) {
+      ctx.fillStyle = fillStyle;
       ctx.fill();
     }
-    if (strokeCol !== 'none') {
-      ctx.strokeStyle = strokeCol;
+    if (strokeStyle) {
+      ctx.strokeStyle = strokeStyle;
       ctx.lineWidth = parseFloat(child.getAttribute('stroke-width') || style.strokeWidth || '2');
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
