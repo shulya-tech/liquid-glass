@@ -14,7 +14,7 @@ const { buildElementLUT } = require('./lut.cjs');
  */
 exports.renderIsolatedController = function renderIsolatedController(ctrl, rect, { stageCtx, blurCtx }) {
   if (!ctrl || !ctrl._canvas || !ctrl._ctx || !stageCtx) return;
-  const dpr = getDevicePixelRatio(ctrl.options.dpr);
+  const dpr = getDevicePixelRatio(ctrl.options.dpr, ctrl.options.frosted);
   const w = Math.max(16, Math.round(rect.width * dpr));
   const h = Math.max(16, Math.round(rect.height * dpr));
   const rad = ctrl._getRadius();
@@ -65,9 +65,7 @@ exports.renderIsolatedController = function renderIsolatedController(ctrl, rect,
   const lensData = lensImg.data;
 
   // Start with tinted interior copy
-  const [tR, tG, tB, rawTA] = ctrl._tint;
-  const frostedFactor = Math.min(1.0, Math.max(0.0, (ctrl.options.frosted || 0) / 10.0));
-  const tA = Math.min(rawTA, 0.03) + (rawTA - Math.min(rawTA, 0.03)) * frostedFactor;
+  const [tR, tG, tB, tA] = ctrl._tint;
   const invTA = 1.0 - tA;
   const offsets = lut.offsets;
   const dispMap = lut.dispMap;

@@ -7,8 +7,9 @@
 const { DEFAULT_FUSION_DISTANCE } = require('./options.cjs');
 const { getDevicePixelRatio,
   hasLiveBackgroundCanvas,
-  getRectDistance } = require('./dom.cjs');
-const { renderDomSurfacesToCache } = require('./dom-cache.cjs');
+  getRectDistance,
+  isMobileDevice } = require('./dom.cjs');
+const { renderDomSurfacesToCache, renderGlassSubtreesToCanvas } = require('./dom-cache.cjs');
 const { renderIsolatedController } = require('../canvas2d/isolated.cjs');
 const { WebGLGlassRenderer } = require('../webgl/renderer.cjs');
 
@@ -20,6 +21,8 @@ let domCacheCanvas = null;
 let domCacheCtx = null;
 let domBelowCanvas = null;
 let domBelowCtx = null;
+let layeredStageCanvas = null;
+let layeredStageCtx = null;
 let domCacheDirty = true;
 let domCacheHasContent = false;
 let domBelowHasContent = false;
@@ -58,9 +61,9 @@ function getBodyBg() {
   return cachedBodyBgClean;
 }
 
-function ensureStageBuffers(customDpr = 0) {
+function ensureStageBuffers(customDpr = 0, frosted = 0) {
   if (typeof document === 'undefined') return false;
-  const dpr = getDevicePixelRatio(customDpr);
+  const dpr = getDevicePixelRatio(customDpr, frosted);
   const docEl = document.documentElement;
   const vw = window.innerWidth || (docEl ? docEl.clientWidth : 1024);
   const vh = window.innerHeight || (docEl ? docEl.clientHeight : 768);
@@ -99,11 +102,163 @@ exports.setUseWebGL = function setUseWebGL() {
   scheduleStageRedraw();
 }
 
+let offscreenParentLayer = null;
+const parentProxies = new Map();
+const activeScrollContainers = new Map();
+
+function ensureOffscreenParentLayer(bufW, bufH) {
+  if (typeof document === 'undefined') return null;
+  if (!offscreenParentLayer) {
+    const canvas = document.createElement('canvas');
+    canvas.width = bufW;
+    canvas.height = bufH;
+    let renderer = null;
+    try {
+      renderer = new WebGLGlassRenderer(canvas, { preserveDrawingBuffer: true });
+    } catch {
+      return null;
+    }
+    offscreenParentLayer = { canvas, renderer };
+  }
+  if (offscreenParentLayer.canvas.width !== bufW || offscreenParentLayer.canvas.height !== bufH) {
+    offscreenParentLayer.canvas.width = bufW;
+    offscreenParentLayer.canvas.height = bufH;
+  }
+  return offscreenParentLayer;
+}
+
+function ensureParentProxy(clusterCtrls, boxLeft, boxTop, boxRight, boxBottom, dpr) {
+  const firstCtrl = clusterCtrls[0];
+  const firstEl = firstCtrl && firstCtrl.element;
+  const parent = firstEl && firstEl.parentElement;
+  if (!parent) return null;
+
+  // Find the earliest DOM sibling in `parent` among this cluster's elements
+  // so proxy.canvas is always inserted BEFORE every glass element in the cluster.
+  let earliestEl = firstEl;
+  for (let i = 1; i < clusterCtrls.length; i++) {
+    const candidate = clusterCtrls[i] && clusterCtrls[i].element;
+    if (
+      candidate &&
+      candidate.parentElement === parent &&
+      (earliestEl.compareDocumentPosition(candidate) & Node.DOCUMENT_POSITION_PRECEDING) !== 0
+    ) {
+      earliestEl = candidate;
+    }
+  }
+
+  let proxy = parentProxies.get(firstCtrl);
+  if (!proxy || proxy.parent !== parent) {
+    if (proxy && proxy.canvas.parentNode) {
+      proxy.canvas.parentNode.removeChild(proxy.canvas);
+    }
+    const parentSt = window.getComputedStyle(parent);
+    if (parentSt.position === 'static') {
+      parent.style.position = 'relative';
+    }
+    const canvas = document.createElement('canvas');
+    canvas.className = 'lg-webgl-canvas lg-parent-proxy-canvas';
+    canvas.setAttribute('aria-hidden', 'true');
+    const elZ = window.getComputedStyle(earliestEl).zIndex;
+    const zRule = elZ && elZ !== 'auto' ? elZ : '0';
+    canvas.style.cssText = `
+      position: absolute;
+      left: 0;
+      top: 0;
+      pointer-events: none;
+      display: block;
+      visibility: visible;
+      z-index: ${zRule};
+    `;
+    const anchorTarget = parent.firstChild || earliestEl;
+    parent.insertBefore(canvas, anchorTarget);
+    const ctx = canvas.getContext('2d', { alpha: true });
+    proxy = { canvas, ctx, parent };
+    parentProxies.set(firstCtrl, proxy);
+  } else if (
+    parent.firstChild &&
+    proxy.canvas !== parent.firstChild &&
+    (earliestEl.compareDocumentPosition(proxy.canvas) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+  ) {
+    parent.insertBefore(proxy.canvas, parent.firstChild);
+  }
+
+  const pr = parent.getBoundingClientRect();
+  const localLeft = boxLeft - pr.left - parent.clientLeft + parent.scrollLeft;
+  const localTop = boxTop - pr.top - parent.clientTop + parent.scrollTop;
+  const cssW = Math.max(1, boxRight - boxLeft);
+  const cssH = Math.max(1, boxBottom - boxTop);
+  const pw = Math.max(1, Math.round(cssW * dpr));
+  const ph = Math.max(1, Math.round(cssH * dpr));
+
+  const { canvas } = proxy;
+  if (canvas.width !== pw || canvas.height !== ph) {
+    canvas.width = pw;
+    canvas.height = ph;
+  }
+  const sLeft = `${localLeft}px`;
+  const sTop = `${localTop}px`;
+  const sW = `${cssW}px`;
+  const sH = `${cssH}px`;
+  if (proxy._sLeft !== sLeft) { canvas.style.left = sLeft; proxy._sLeft = sLeft; }
+  if (proxy._sTop !== sTop) { canvas.style.top = sTop; proxy._sTop = sTop; }
+  if (proxy._sW !== sW) { canvas.style.width = sW; proxy._sW = sW; }
+  if (proxy._sH !== sH) { canvas.style.height = sH; proxy._sH = sH; }
+  if (canvas.style.visibility !== 'visible') {
+    canvas.style.visibility = 'visible';
+  }
+  return proxy;
+}
+
+let viewportObserver = null;
+
+function ensureViewportObserver() {
+  if (viewportObserver || typeof IntersectionObserver === 'undefined') return viewportObserver;
+  viewportObserver = new IntersectionObserver(
+    (entries) => {
+      let becameVisible = false;
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        const ctrl = entry.target && entry.target._lgController;
+        if (!ctrl) continue;
+        const wasVisible = ctrl._inViewport !== false;
+        ctrl._inViewport = entry.isIntersecting;
+        if (entry.isIntersecting && !wasVisible) {
+          ctrl.invalidateRect();
+          becameVisible = true;
+        }
+      }
+      if (becameVisible) {
+        domCacheDirty = true;
+        stageDirty = true;
+        scheduleStageRedraw(true);
+      }
+    },
+    { rootMargin: '200px' }
+  );
+  return viewportObserver;
+}
+
+exports.observeControllerVisibility = function observeControllerVisibility(ctrl) {
+  if (!ctrl || !ctrl.element) return;
+  const obs = ensureViewportObserver();
+  if (obs) {
+    obs.observe(ctrl.element);
+  } else {
+    ctrl._inViewport = true;
+  }
+}
+
+exports.unobserveControllerVisibility = function unobserveControllerVisibility(ctrl) {
+  if (!ctrl || !ctrl.element || !viewportObserver) return;
+  viewportObserver.unobserve(ctrl.element);
+}
+
 exports.isWebGLActive = function isWebGLActive() {
   for (const layer of zLayers.values()) {
     if (layer.renderer) return true;
   }
-  return false;
+  return Boolean(offscreenParentLayer && offscreenParentLayer.renderer);
 }
 
 function ensureZLayer(zIndex, bufW, bufH) {
@@ -170,9 +325,20 @@ function ensureZLayer(zIndex, bufW, bufH) {
 
 let cachedUserBgCanvas = null;
 
-function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0, clusterBoxes = null) {
-  if (!ensureStageBuffers(customDpr)) return;
-  const dpr = getDevicePixelRatio(customDpr);
+function isFullViewportCanvas(c, vw, vh) {
+  if (!c || !c.isConnected || c.width <= 0 || c.height <= 0) return false;
+  const cr = c.getBoundingClientRect();
+  return (
+    Math.abs(cr.left) < 1 &&
+    Math.abs(cr.top) < 1 &&
+    Math.abs(cr.width - vw) < 2 &&
+    Math.abs(cr.height - vh) < 2
+  );
+}
+
+function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0, clusterBoxes = null, frosted = 0) {
+  if (!ensureStageBuffers(customDpr, frosted)) return;
+  const dpr = getDevicePixelRatio(customDpr, frosted);
   const bw = stageCanvas.width;
   const bh = stageCanvas.height;
   const vw = Math.round(bw / dpr);
@@ -226,9 +392,7 @@ function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0, clust
   if (
     !domCacheHasContent &&
     !domBelowHasContent &&
-    cachedUserBgCanvas &&
-    cachedUserBgCanvas.width === bw &&
-    cachedUserBgCanvas.height === bh
+    isFullViewportCanvas(cachedUserBgCanvas, vw, vh)
   ) {
     return cachedUserBgCanvas;
   }
@@ -267,6 +431,68 @@ function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0, clust
   return stageCanvas;
 }
 
+function getClipRect(ctrl) {
+  const el = ctrl.element;
+  if (!el || typeof window === 'undefined') return null;
+
+  if (!ctrl._clipAncestors) {
+    const ancestors = [];
+    let scrollContainer = null;
+    let cur = el.parentElement;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      const st = window.getComputedStyle(cur);
+      const ov = st.overflow;
+      const ovX = st.overflowX;
+      const ovY = st.overflowY;
+      const isScrollable =
+        ov === 'scroll' || ov === 'auto' || ov === 'overlay' ||
+        ovX === 'scroll' || ovX === 'auto' || ovX === 'overlay' ||
+        ovY === 'scroll' || ovY === 'auto' || ovY === 'overlay';
+      if (
+        isScrollable ||
+        ov === 'hidden' || ov === 'clip' ||
+        ovX === 'hidden' || ovX === 'clip' ||
+        ovY === 'hidden' || ovY === 'clip'
+      ) {
+        ancestors.push(cur);
+        if (!scrollContainer && isScrollable) {
+          scrollContainer = cur;
+        }
+      }
+      cur = cur.parentElement;
+    }
+    ctrl._clipAncestors = ancestors;
+    ctrl._scrollContainer = scrollContainer;
+  }
+
+  const list = ctrl._clipAncestors;
+  if (list.length === 0) return null;
+
+  let left = -Infinity;
+  let top = -Infinity;
+  let right = Infinity;
+  let bottom = Infinity;
+
+  for (let i = 0; i < list.length; i++) {
+    const anc = list[i];
+    if (!anc.isConnected) {
+      ctrl._clipAncestors = null;
+      return getClipRect(ctrl);
+    }
+    const ar = anc.getBoundingClientRect();
+    const cLeft = ar.left + anc.clientLeft;
+    const cTop = ar.top + anc.clientTop;
+    const cRight = cLeft + anc.clientWidth;
+    const cBottom = cTop + anc.clientHeight;
+    if (cLeft > left) left = cLeft;
+    if (cTop > top) top = cTop;
+    if (cRight < right) right = cRight;
+    if (cBottom < bottom) bottom = cBottom;
+  }
+
+  return { left, top, right, bottom };
+}
+
 function renderAllActiveLenses() {
   rafScheduled = false;
   if (typeof document === 'undefined' || controllerRegistry.size === 0) {
@@ -293,7 +519,7 @@ function renderAllActiveLenses() {
   let activeDpr = 0;
 
   for (const ctrl of controllerRegistry) {
-    if (!ctrl._mounted || !ctrl.enabled || !ctrl.element) {
+    if (!ctrl._mounted || !ctrl.enabled || !ctrl.element || ctrl._inViewport === false) {
       continue;
     }
     const r = ctrl.getRect ? ctrl.getRect() : ctrl.element.getBoundingClientRect();
@@ -307,13 +533,23 @@ function renderAllActiveLenses() {
     ) {
       continue;
     }
+    const clipRect = getClipRect(ctrl);
+    if (
+      clipRect &&
+      (r.right <= clipRect.left ||
+        r.left >= clipRect.right ||
+        r.bottom <= clipRect.top ||
+        r.top >= clipRect.bottom)
+    ) {
+      continue;
+    }
     if (ctrl.options.frosted > maxFrosted) {
       maxFrosted = ctrl.options.frosted;
     }
     if (ctrl.options.dpr > 0 && activeDpr === 0) {
       activeDpr = ctrl.options.dpr;
     }
-    visible.push({ ctrl, rect: r });
+    visible.push({ ctrl, rect: r, clipRect });
   }
 
   if (visible.length === 0) {
@@ -323,10 +559,15 @@ function renderAllActiveLenses() {
         layer.canvas.style.visibility = 'hidden';
       }
     }
+    for (const proxy of parentProxies.values()) {
+      if (proxy.canvas.style.visibility !== 'hidden') {
+        proxy.canvas.style.visibility = 'hidden';
+      }
+    }
     return;
   }
 
-  const dpr = getDevicePixelRatio(activeDpr);
+  const dpr = getDevicePixelRatio(activeDpr, maxFrosted);
   const bufW = Math.max(1, Math.round(vw * dpr));
   const bufH = Math.max(1, Math.round(vh * dpr));
 
@@ -352,6 +593,7 @@ function renderAllActiveLenses() {
     for (let j = i + 1; j < n; j++) {
       const zJ = visible[j].ctrl._cachedZIndex ?? 20;
       if (zI !== zJ) continue;
+      if (visible[i].ctrl._scrollContainer !== visible[j].ctrl._scrollContainer) continue;
 
       const threshJ = visible[j].ctrl.options.fusionDistance ?? DEFAULT_FUSION_DISTANCE;
       if (threshJ <= 0) continue;
@@ -453,17 +695,49 @@ function renderAllActiveLenses() {
     }
 
     const cssPad = Math.max(maxRim + 16, 52);
+    let boxLeft = minCssX - cssPad;
+    let boxTop = minCssY - cssPad;
+    let boxRight = maxCssX + cssPad;
+    let boxBottom = maxCssY + cssPad;
+
+    // Intersect cluster scissor box with visible scroll/overflow container clip bounds
+    let hasUnclipped = false;
+    let clipL = Infinity;
+    let clipT = Infinity;
+    let clipR = -Infinity;
+    let clipB = -Infinity;
+    for (let i = 0; i < group.length; i++) {
+      const cr = group[i].clipRect;
+      if (!cr) {
+        hasUnclipped = true;
+        break;
+      }
+      if (cr.left < clipL) clipL = cr.left;
+      if (cr.top < clipT) clipT = cr.top;
+      if (cr.right > clipR) clipR = cr.right;
+      if (cr.bottom > clipB) clipB = cr.bottom;
+    }
+    if (!hasUnclipped) {
+      if (clipL > boxLeft) boxLeft = clipL;
+      if (clipT > boxTop) boxTop = clipT;
+      if (clipR < boxRight) boxRight = clipR;
+      if (clipB < boxBottom) boxBottom = clipB;
+    }
+
+    if (boxRight <= boxLeft || boxBottom <= boxTop) continue;
+
     nextClusterBoxes.push({
-      left: minCssX - cssPad,
-      top: minCssY - cssPad,
-      right: maxCssX + cssPad,
-      bottom: maxCssY + cssPad
+      left: boxLeft,
+      top: boxTop,
+      right: boxRight,
+      bottom: boxBottom
     });
 
-    const scissorX = Math.max(0, Math.floor((minCssX - cssPad) * dpr));
-    const scissorY = Math.max(0, Math.floor(bufH - (maxCssY + cssPad) * dpr));
-    const scissorW = Math.min(bufW - scissorX, Math.ceil((maxCssX - minCssX + 2 * cssPad) * dpr));
-    const scissorH = Math.min(bufH - scissorY, Math.ceil((maxCssY - minCssY + 2 * cssPad) * dpr));
+    const scissorX = Math.max(0, Math.floor(boxLeft * dpr));
+    const scissorY = Math.max(0, Math.floor(bufH - boxBottom * dpr));
+    const scissorW = Math.min(bufW - scissorX, Math.ceil((boxRight - boxLeft) * dpr));
+    const scissorH = Math.min(bufH - scissorY, Math.ceil((boxBottom - boxTop) * dpr));
+    if (scissorW <= 0 || scissorH <= 0) continue;
 
     const elements = group.map(({ ctrl, rect }) => ({
       x: rect.left,
@@ -485,6 +759,21 @@ function renderAllActiveLenses() {
     clustersByZ.get(zIndex).push({
       elements,
       hasFused: group.length > 1,
+      _ctrls: group.map((g) => g.ctrl),
+      _anchorCtrl: primaryCtrl,
+      _anchorLeft: group[group.length - 1].rect.left,
+      _anchorTop: group[group.length - 1].rect.top,
+      _useParentProxy: Boolean(
+        primaryCtrl._scrollContainer ||
+        (primaryCtrl.element &&
+          primaryCtrl.element.parentElement &&
+          primaryCtrl.element.parentElement !== document.body &&
+          primaryCtrl.element.parentElement !== document.documentElement)
+      ),
+      _boxLeft: boxLeft,
+      _boxTop: boxTop,
+      _boxRight: boxRight,
+      _boxBottom: boxBottom,
       options: {
         ...primaryCtrl.options,
         fusionDistance: easedFusionSpan
@@ -496,6 +785,26 @@ function renderAllActiveLenses() {
       scissorW,
       scissorH
     });
+  }
+
+  // If any cluster moved outside previously captured bounds, force stage recapture
+  if (!stageDirty || !domCacheDirty) {
+    for (let i = 0; i < nextClusterBoxes.length; i++) {
+      const nb = nextClusterBoxes[i];
+      let covered = false;
+      for (let j = 0; j < activeClusterBoxes.length; j++) {
+        const ob = activeClusterBoxes[j];
+        if (nb.left >= ob.left && nb.right <= ob.right && nb.top >= ob.top && nb.bottom <= ob.bottom) {
+          covered = true;
+          break;
+        }
+      }
+      if (!covered) {
+        domCacheDirty = true;
+        stageDirty = true;
+        break;
+      }
+    }
   }
 
   activeClusterBoxes = nextClusterBoxes;
@@ -512,54 +821,239 @@ function renderAllActiveLenses() {
   let activeSourceCanvas = stageCanvas;
   const needsCapture = stageDirty || !stageCanvas || !stageCtx || anyMissingTex;
   if (needsCapture) {
-    activeSourceCanvas = captureViewportStage(activeDpr, scanMinY, scanMaxY, activeClusterBoxes) || stageCanvas;
+    activeSourceCanvas = captureViewportStage(activeDpr, scanMinY, scanMaxY, activeClusterBoxes, maxFrosted) || stageCanvas;
     stageDirty = false;
   } else if (
     !domCacheHasContent &&
     !domBelowHasContent &&
-    cachedUserBgCanvas &&
-    cachedUserBgCanvas.isConnected &&
-    cachedUserBgCanvas.width === bufW &&
-    cachedUserBgCanvas.height === bufH
+    isFullViewportCanvas(cachedUserBgCanvas, vw, vh)
   ) {
     activeSourceCanvas = cachedUserBgCanvas;
   }
 
-  // Hide layers with no active clusters in this frame
+  // Render z-index layers in ascending order so higher-z glass can refract lower-z glass + its DOM content
+  const sortedZEntries = [...clustersByZ.entries()].sort((a, b) => a[0] - b[0]);
+  const activeProxyCtrls = new Set();
+
+  // Hide fixed layers with no fixed clusters
   for (const [zIndex, layer] of zLayers.entries()) {
-    if (!clustersByZ.has(zIndex) && layer.canvas.style.visibility !== 'hidden') {
+    const zClusters = clustersByZ.get(zIndex);
+    const hasFixed = zClusters && zClusters.some((c) => !c._useParentProxy);
+    if (!hasFixed && layer.canvas.style.visibility !== 'hidden') {
       layer.canvas.style.visibility = 'hidden';
     }
   }
 
   let webglFallbackNeeded = false;
-  for (const [zIndex, zClusters] of clustersByZ.entries()) {
-    const layer = ensureZLayer(zIndex, bufW, bufH);
-    if (!layer) {
-      webglFallbackNeeded = true;
-      continue;
+  const renderedLowerItems = []; // { canvas, isProxy, boxLeft, boxTop, boxRight, boxBottom, ctrls }
+
+  for (let zi = 0; zi < sortedZEntries.length; zi++) {
+    const [zIndex, zClusters] = sortedZEntries[zi];
+
+    // Check if any previously rendered lower-zIndex glass overlaps this zIndex layer
+    let layerSourceCanvas = activeSourceCanvas;
+    let layerSourceDirty = needsCapture;
+    if (renderedLowerItems.length > 0) {
+      const overlappingLower = [];
+      const higherBoxes = zClusters.map((c) => ({
+        left: c._boxLeft,
+        top: c._boxTop,
+        right: c._boxRight,
+        bottom: c._boxBottom
+      }));
+
+      for (let li = 0; li < renderedLowerItems.length; li++) {
+        const lower = renderedLowerItems[li];
+        let hits = false;
+        for (let hi = 0; hi < higherBoxes.length; hi++) {
+          const hb = higherBoxes[hi];
+          if (!(lower.boxRight <= hb.left || lower.boxLeft >= hb.right || lower.boxBottom <= hb.top || lower.boxTop >= hb.bottom)) {
+            hits = true;
+            break;
+          }
+        }
+        if (hits) overlappingLower.push(lower);
+      }
+
+      if (overlappingLower.length > 0) {
+        if (!layeredStageCanvas) {
+          layeredStageCanvas = document.createElement('canvas');
+          layeredStageCtx = layeredStageCanvas.getContext('2d', { alpha: true });
+        }
+        if (layeredStageCanvas.width !== bufW || layeredStageCanvas.height !== bufH) {
+          layeredStageCanvas.width = bufW;
+          layeredStageCanvas.height = bufH;
+        }
+        layeredStageCtx.clearRect(0, 0, bufW, bufH);
+        layeredStageCtx.drawImage(activeSourceCanvas, 0, 0);
+
+        const lowerRoots = [];
+        for (let oi = 0; oi < overlappingLower.length; oi++) {
+          const lower = overlappingLower[oi];
+          if (lower.canvas) {
+            if (lower.isProxy) {
+              layeredStageCtx.drawImage(
+                lower.canvas,
+                Math.round(lower.boxLeft * dpr),
+                Math.round(lower.boxTop * dpr)
+              );
+            } else {
+              layeredStageCtx.drawImage(lower.canvas, 0, 0);
+            }
+          }
+          for (let ci = 0; ci < lower.ctrls.length; ci++) {
+            const lc = lower.ctrls[ci];
+            if (lc && lc.element) lowerRoots.push(lc.element);
+          }
+        }
+
+        if (lowerRoots.length > 0) {
+          renderGlassSubtreesToCanvas(
+            layeredStageCanvas,
+            layeredStageCtx,
+            lowerRoots,
+            dpr,
+            vw,
+            vh,
+            bufW,
+            bufH,
+            scanMinY,
+            scanMaxY,
+            higherBoxes
+          );
+        }
+        layerSourceCanvas = layeredStageCanvas;
+        layerSourceDirty = true;
+      }
     }
-    if (layer.canvas.style.visibility !== 'visible') {
-      layer.canvas.style.visibility = 'visible';
+
+    const fixedClusters = [];
+    const parentClusters = [];
+    for (let i = 0; i < zClusters.length; i++) {
+      const c = zClusters[i];
+      if (c._useParentProxy) {
+        parentClusters.push(c);
+        activeProxyCtrls.add(c._ctrls[0]);
+      } else {
+        fixedClusters.push(c);
+      }
     }
-    const primaryOpts = zClusters[0].options;
-    layer.renderer.render({
-      sourceCanvas: activeSourceCanvas,
-      clusters: zClusters,
-      options: {
-        ...primaryOpts,
-        frosted: maxFrosted
-      },
-      dpr,
-      sourceCanvasDirty: needsCapture
-    });
+
+    if (fixedClusters.length > 0) {
+      const layer = ensureZLayer(zIndex, bufW, bufH);
+      if (!layer) {
+        webglFallbackNeeded = true;
+      } else {
+        if (layer.canvas.style.visibility !== 'visible') {
+          layer.canvas.style.visibility = 'visible';
+        }
+        if (layer.canvas.style.transform) {
+          layer.canvas.style.transform = '';
+        }
+        layer._anchors = fixedClusters.map((c) => ({
+          ctrl: c._anchorCtrl,
+          left: c._anchorLeft,
+          top: c._anchorTop
+        }));
+        const primaryOpts = fixedClusters[0].options;
+        layer.renderer.render({
+          sourceCanvas: layerSourceCanvas,
+          clusters: fixedClusters,
+          options: {
+            ...primaryOpts,
+            frosted: maxFrosted
+          },
+          dpr,
+          sourceCanvasDirty: layerSourceDirty
+        });
+        for (let fi = 0; fi < fixedClusters.length; fi++) {
+          const fc = fixedClusters[fi];
+          renderedLowerItems.push({
+            canvas: layer.canvas,
+            isProxy: false,
+            boxLeft: fc._boxLeft,
+            boxTop: fc._boxTop,
+            boxRight: fc._boxRight,
+            boxBottom: fc._boxBottom,
+            ctrls: fc._ctrls
+          });
+        }
+      }
+    }
+
+    if (parentClusters.length > 0) {
+      const offscreen = ensureOffscreenParentLayer(bufW, bufH);
+      if (!offscreen) {
+        webglFallbackNeeded = true;
+      } else {
+        for (let i = 0; i < parentClusters.length; i++) {
+          const c = parentClusters[i];
+          offscreen.renderer.render({
+            sourceCanvas: layerSourceCanvas,
+            clusters: [c],
+            options: {
+              ...c.options,
+              frosted: maxFrosted
+            },
+            dpr,
+            sourceCanvasDirty: i === 0 ? layerSourceDirty : false
+          });
+
+          const proxy = ensureParentProxy(
+            c._ctrls,
+            c._boxLeft,
+            c._boxTop,
+            c._boxRight,
+            c._boxBottom,
+            dpr
+          );
+          if (!proxy || !proxy.ctx) continue;
+          const pw = proxy.canvas.width;
+          const ph = proxy.canvas.height;
+          proxy.ctx.clearRect(0, 0, pw, ph);
+
+          const sx = Math.max(0, Math.round(c._boxLeft * dpr));
+          const sy = Math.max(0, Math.round(c._boxTop * dpr));
+          const dx = sx - Math.round(c._boxLeft * dpr);
+          const dy = sy - Math.round(c._boxTop * dpr);
+          const sw = Math.min(bufW - sx, pw - dx);
+          const sh = Math.min(bufH - sy, ph - dy);
+          if (sw > 0 && sh > 0) {
+            proxy.ctx.drawImage(offscreen.canvas, sx, sy, sw, sh, dx, dy, sw, sh);
+          }
+
+          renderedLowerItems.push({
+            canvas: proxy.canvas,
+            isProxy: true,
+            boxLeft: c._boxLeft,
+            boxTop: c._boxTop,
+            boxRight: c._boxRight,
+            boxBottom: c._boxBottom,
+            ctrls: c._ctrls
+          });
+        }
+      }
+    }
+  }
+
+  // Hide parent proxies not active this frame
+  for (const [ctrl, proxy] of parentProxies.entries()) {
+    if (!activeProxyCtrls.has(ctrl) && proxy.canvas.style.visibility !== 'hidden') {
+      proxy.canvas.style.visibility = 'hidden';
+    }
   }
 
   if (webglFallbackNeeded) {
+    if (stageCtx && activeSourceCanvas && activeSourceCanvas !== stageCanvas) {
+      stageCtx.clearRect(0, 0, bufW, bufH);
+      stageCtx.drawImage(activeSourceCanvas, 0, 0, bufW, bufH);
+    }
     for (let i = 0; i < isolated.length; i++) {
       const { ctrl, rect } = isolated[i];
-      if (ctrl._canvas) ctrl._canvas.style.visibility = 'visible';
-      renderIsolatedController(ctrl, rect, { stageCtx, blurCtx: stageCtx });
+      if (ctrl._ensureFallbackCanvas()) {
+        if (ctrl._canvas) ctrl._canvas.style.visibility = 'visible';
+        renderIsolatedController(ctrl, rect, { stageCtx, blurCtx: stageCtx });
+      }
     }
   }
 
@@ -631,13 +1125,31 @@ exports.attachGlobalStageListeners = function attachGlobalStageListeners() {
     window.addEventListener('load', onFullLoad, { once: true });
   }
 
+  const mobile = isMobileDevice();
   let scrollRestTimer = null;
-  let lastScrollCacheAt = 0;
-  const onScroll = () => {
-    for (const ctrl of controllerRegistry) ctrl.invalidateRect();
+  let scrollMicrotaskQueued = false;
+  let lastMobileCacheAt = 0;
+  const onScroll = (e) => {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    if (now - lastScrollCacheAt >= 32) {
-      lastScrollCacheAt = now;
+    const target = e && e.target;
+    if (
+      target &&
+      target !== document &&
+      target !== window &&
+      target !== document.documentElement &&
+      target.nodeType === 1
+    ) {
+      activeScrollContainers.set(target, now + 180);
+    }
+
+    for (const ctrl of controllerRegistry) ctrl.invalidateRect();
+
+    if (mobile) {
+      if (now - lastMobileCacheAt >= 100) {
+        lastMobileCacheAt = now;
+        domCacheDirty = true;
+      }
+    } else {
       domCacheDirty = true;
     }
     stageDirty = true;
@@ -645,6 +1157,10 @@ exports.attachGlobalStageListeners = function attachGlobalStageListeners() {
 
     if (scrollRestTimer) clearTimeout(scrollRestTimer);
     scrollRestTimer = setTimeout(() => {
+      const restNow = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      for (const [el, until] of activeScrollContainers.entries()) {
+        if (until <= restNow) activeScrollContainers.delete(el);
+      }
       for (const ctrl of controllerRegistry) ctrl.invalidateRect();
       domCacheDirty = true;
       stageDirty = true;
@@ -653,14 +1169,17 @@ exports.attachGlobalStageListeners = function attachGlobalStageListeners() {
   };
 
   const onResize = () => {
-    for (const ctrl of controllerRegistry) ctrl.invalidateRect();
+    for (const ctrl of controllerRegistry) {
+      ctrl.invalidateRect();
+      ctrl._clipAncestors = null;
+    }
     cachedBodyBg = '';
     domCacheDirty = true;
     stageDirty = true;
     scheduleStageRedraw(true);
   };
 
-  window.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('scroll', onScroll, { passive: true, capture: true });
   window.addEventListener('resize', onResize, { passive: true });
 
   // Track hover, blur, CSS transitions & animations in elements near active glass clusters
@@ -696,7 +1215,14 @@ exports.attachGlobalStageListeners = function attachGlobalStageListeners() {
   let lastAmbientTime = 0;
   const ambientTick = (timestamp) => {
     if (controllerRegistry.size > 0 && hasLiveBackgroundCanvas()) {
-      if (timestamp - lastAmbientTime >= 33) {
+      let anyVisible = false;
+      for (const ctrl of controllerRegistry) {
+        if (ctrl._mounted && ctrl.enabled && ctrl._inViewport !== false) {
+          anyVisible = true;
+          break;
+        }
+      }
+      if (anyVisible && timestamp - lastAmbientTime >= 33) {
         lastAmbientTime = timestamp;
         stageDirty = true;
         scheduleStageRedraw(true);

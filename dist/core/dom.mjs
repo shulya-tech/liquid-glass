@@ -91,19 +91,48 @@ export function isMobileDevice() {
   return false;
 }
 
+let cachedIsSafari = null;
+
 /**
- * Resolves optimal DPR (Device Pixel Ratio) taking mobile performance into account
+ * Returns true if running in Apple Safari (excluding Chrome/Edge/Firefox)
+ */
+export function isSafariBrowser() {
+  if (cachedIsSafari !== null) return cachedIsSafari;
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  cachedIsSafari = /Safari/i.test(ua) && !/Chrome|Chromium|CriOS|Edg|EdgiOS|OPR|FxiOS|Firefox/i.test(ua);
+  return cachedIsSafari;
+}
+
+/**
+ * Resolves optimal DPR (Device Pixel Ratio) using Butteraugli-calibrated
+ * psychovisual thresholds so frosted surfaces don't overspend GPU/CPU fill-rate.
  * @param {number} customDpr - Optional user-configured DPR override
+ * @param {number} frosted - Effective blur/frosted level (0 = crisp refraction)
  * @returns {number} Effective device pixel ratio
  */
-export function getDevicePixelRatio(customDpr = 0) {
+export function getDevicePixelRatio(customDpr = 0, frosted = 0) {
   if (typeof customDpr === 'number' && customDpr > 0) {
     return Math.max(0.5, Math.min(3.0, customDpr));
   }
   if (typeof window === 'undefined') return 1;
 
   const sysDpr = window.devicePixelRatio || 1;
-  return Math.min(sysDpr, 2.0);
+  const blur = typeof frosted === 'number' && frosted > 0 ? frosted : 0;
+
+  if (isMobileDevice() || isSafariBrowser()) {
+    let target = 1.35;
+    if (blur > 10) target = 1.0;
+    else if (blur > 4) target = 1.05;
+    else if (blur > 0) target = 1.2;
+    return Math.min(sysDpr, target);
+  }
+
+  let target = 2.0;
+  if (blur > 14) target = 1.0;
+  else if (blur > 6) target = 1.25;
+  else if (blur > 0) target = 1.5;
+  return Math.min(sysDpr, target);
 }
 
 let supportsCanvasFilterBlur = null;

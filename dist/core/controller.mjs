@@ -8,7 +8,9 @@ import { parseCssRgba, areRectsTouching } from './dom.mjs';
 import {
   controllerRegistry,
   scheduleStageRedraw,
-  attachGlobalStageListeners
+  attachGlobalStageListeners,
+  observeControllerVisibility,
+  unobserveControllerVisibility
 } from './stage.mjs';
 
 let ctrlCounter = 0;
@@ -91,37 +93,21 @@ export class LiquidGlassController {
     // for all elements (both isolated and merged) seamlessly. DOM CSS box-shadow is always disabled.
     this.element.style.boxShadow = 'none';
 
-    const canvas = document.createElement('canvas');
-    canvas.className = 'lg-lens-canvas';
-    canvas.setAttribute('aria-hidden', 'true');
-    canvas.style.cssText = `
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      pointer-events: none;
-      z-index: 0;
-      border-radius: inherit;
-      display: block;
-      visibility: visible;
-    `;
-    this.element.insertBefore(canvas, this.element.firstChild);
-    this._canvas = canvas;
-    this._ctx = canvas.getContext('2d');
-
     this.element._lgController = this;
     this._rect = null;
     this._rectDirty = true;
+    this._inViewport = true;
 
     controllerRegistry.add(this);
     attachGlobalStageListeners();
+    observeControllerVisibility(this);
 
     if (typeof ResizeObserver !== 'undefined') {
       this._ro = new ResizeObserver(() => {
         this._cachedZIndex = this._computeZIndex();
         this._cachedRadius = undefined;
         this._rectDirty = true;
-        scheduleStageRedraw();
+        if (this._inViewport !== false) scheduleStageRedraw();
       });
       this._ro.observe(this.element);
     }
@@ -141,7 +127,7 @@ export class LiquidGlassController {
             this._tint = parseCssRgba(newAttrTint);
           }
         }
-        scheduleStageRedraw(false);
+        if (this._inViewport !== false) scheduleStageRedraw(false);
       });
       this._mo.observe(this.element, {
         attributes: true,
@@ -151,6 +137,29 @@ export class LiquidGlassController {
 
     this._mounted = true;
     scheduleStageRedraw(true);
+  }
+
+  _ensureFallbackCanvas() {
+    if (this._canvas && this._ctx) return true;
+    if (!this.element || typeof document === 'undefined') return false;
+    const canvas = document.createElement('canvas');
+    canvas.className = 'lg-lens-canvas';
+    canvas.setAttribute('aria-hidden', 'true');
+    canvas.style.cssText = `
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 0;
+      border-radius: inherit;
+      display: block;
+      visibility: visible;
+    `;
+    this.element.insertBefore(canvas, this.element.firstChild);
+    this._canvas = canvas;
+    this._ctx = canvas.getContext('2d');
+    return Boolean(this._ctx);
   }
 
   getRect() {
@@ -296,6 +305,7 @@ export class LiquidGlassController {
   }
 
   destroy() {
+    unobserveControllerVisibility(this);
     controllerRegistry.delete(this);
     if (this._ro) {
       this._ro.disconnect();
