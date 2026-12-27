@@ -10,6 +10,7 @@ on:
       - 'tables/**'
       - 'build.mjs'
       - 'package.json'
+      - '.github/workflows/publish.yml'
   workflow_dispatch:
 
 permissions:
@@ -40,30 +41,43 @@ jobs:
             const cp = require("child_process");
             const fs = require("fs");
             const local = require("./package.json").version;
+            let alreadyPublished = false;
+            try {
+              const existing = cp.execSync(`npm view @shulya/liquid-glass@${local} version`, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+              if (existing === local) alreadyPublished = true;
+            } catch (e) {}
+
             let latest = "0.0.0";
             try {
               latest = cp.execSync("npm view @shulya/liquid-glass version", { encoding: "utf8" }).trim();
             } catch (e) {}
 
             function parse(v) {
-              return v.split("-")[0].split(".").map(Number);
+              const [core, pre = ""] = v.split("-");
+              return { nums: core.split(".").map(Number), pre };
             }
-            function isGreater(a, b) {
+            function isGreaterOrNewPre(a, b) {
               const pa = parse(a), pb = parse(b);
               for (let i = 0; i < 3; i++) {
-                if ((pa[i] || 0) > (pb[i] || 0)) return true;
-                if ((pa[i] || 0) < (pb[i] || 0)) return false;
+                if ((pa.nums[i] || 0) > (pb.nums[i] || 0)) return true;
+                if ((pa.nums[i] || 0) < (pb.nums[i] || 0)) return false;
               }
+              if (!pa.pre && pb.pre) return true;
+              if (pa.pre && pb.pre && pa.pre > pb.pre) return true;
               return false;
             }
 
-            const shouldPublish = isGreater(local, latest);
+            const preMatch = local.match(/-([a-zA-Z]+)/);
+            const distTag = preMatch ? preMatch[1] : (local.includes("-") ? "next" : "");
+            const shouldPublish = !alreadyPublished && (distTag ? isGreaterOrNewPre(local, latest) || !alreadyPublished : isGreaterOrNewPre(local, latest));
+
             if (shouldPublish) {
-              console.log(`Local version (${local}) is newer than npm (${latest}) -> Publishing!`);
+              console.log(`Local version (${local}) ready to publish (tag: ${distTag || "latest"}, npm latest: ${latest}) -> Publishing!`);
             } else {
-              console.log(`Local version (${local}) is same or older than npm (${latest}) -> Skipping publish.`);
+              console.log(`Local version (${local}) already published or older than npm (${latest}) -> Skipping publish.`);
             }
             fs.appendFileSync(process.env.GITHUB_OUTPUT, `should_publish=${shouldPublish}\n`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `dist_tag=${distTag}\n`);
           '
 
       - name: Build package
@@ -72,4 +86,9 @@ jobs:
 
       - name: Publish to npmjs via OIDC Trusted Publisher
         if: steps.check-version.outputs.should_publish == 'true'
-        run: npm publish --provenance --access public
+        run: |
+          if [ -n "${{ steps.check-version.outputs.dist_tag }}" ]; then
+            npm publish --provenance --access public --tag "${{ steps.check-version.outputs.dist_tag }}"
+          else
+            npm publish --provenance --access public
+          fi
