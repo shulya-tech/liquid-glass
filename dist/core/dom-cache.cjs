@@ -433,13 +433,16 @@ exports.paintDomSurfaces = function paintDomSurfaces(
   clusterBoxes = null,
   controllerRegistry = null,
   belowCtx = null,
-  bgCanvas = null
+  bgCanvas = null,
+  onlyElements = null
 ) {
   if (typeof document === 'undefined' || !document.body) return { belowCount: 0, aboveCount: 0 };
 
   const initCtx = (c) => {
     if (!c) return;
-    c.clearRect(0, 0, bw, bh);
+    if (!onlyElements) {
+      c.clearRect(0, 0, bw, bh);
+    }
     c.save();
     c.scale(dpr, dpr);
     c.translate(0, -originY);
@@ -468,12 +471,13 @@ exports.paintDomSurfaces = function paintDomSurfaces(
   };
 
   const glassElements = new Set();
-  if (controllerRegistry) {
+  if (!onlyElements && controllerRegistry) {
     for (const ctrl of controllerRegistry) {
       if (ctrl && ctrl.element) glassElements.add(ctrl.element);
     }
   }
   const isGlassOrDescendant = (node) => {
+    if (onlyElements) return false;
     for (const g of glassElements) {
       if (g === node || g.contains(node)) return true;
     }
@@ -482,7 +486,7 @@ exports.paintDomSurfaces = function paintDomSurfaces(
 
   const bgCanvasZ = bgCanvas ? getEffectiveZIndex(bgCanvas) : -9999;
   const range = typeof document.createRange === 'function' ? document.createRange() : null;
-  const allEls = document.body.querySelectorAll('*');
+  const allEls = onlyElements || document.body.querySelectorAll('*');
   let belowCount = 0;
   let aboveCount = 0;
 
@@ -660,6 +664,51 @@ exports.paintDomSurfaces = function paintDomSurfaces(
   aboveCtx.restore();
   if (belowCtx) belowCtx.restore();
   return { belowCount, aboveCount };
+}
+
+exports.renderGlassSubtreesToCanvas = function renderGlassSubtreesToCanvas(
+  targetCanvas,
+  targetCtx,
+  rootElements,
+  dpr,
+  vw,
+  vh,
+  bw,
+  bh,
+  scanMinY = -40,
+  scanMaxY = 0,
+  clusterBoxes = null
+) {
+  if (!targetCanvas || !targetCtx || !rootElements || rootElements.length === 0) {
+    return { belowCount: 0, aboveCount: 0 };
+  }
+  const list = [];
+  for (let i = 0; i < rootElements.length; i++) {
+    const root = rootElements[i];
+    if (!root) continue;
+    list.push(root);
+    const descendants = root.querySelectorAll('*');
+    for (let j = 0; j < descendants.length; j++) {
+      list.push(descendants[j]);
+    }
+  }
+  if (list.length === 0) return { belowCount: 0, aboveCount: 0 };
+  const effMaxY = scanMaxY > 0 ? scanMaxY : vh + 40;
+  return paintDomSurfaces(
+    targetCtx,
+    dpr,
+    vw,
+    bw,
+    bh,
+    scanMinY,
+    effMaxY,
+    0,
+    clusterBoxes,
+    null,
+    null,
+    null,
+    list
+  );
 }
 
 exports.renderDomSurfacesToCache = function renderDomSurfacesToCache(
