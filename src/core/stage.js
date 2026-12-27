@@ -9,7 +9,8 @@ import {
   getDevicePixelRatio,
   hasLiveBackgroundCanvas,
   getRectDistance,
-  isMobileDevice
+  isMobileDevice,
+  isIOSDevice
 } from './dom.js';
 import { renderDomSurfacesToCache, renderGlassSubtreesToCanvas } from './dom-cache.js';
 import { renderIsolatedController } from '../canvas2d/isolated.js';
@@ -106,7 +107,67 @@ export function setUseWebGL() {
 
 let offscreenParentLayer = null;
 const parentProxies = new Map();
+const selfProxies = new Map();
 const activeScrollContainers = new Map();
+
+function isStickyOrFixed(ctrl) {
+  if (!ctrl || !ctrl.element) return false;
+  if (ctrl._isStickyOrFixed !== undefined) return ctrl._isStickyOrFixed;
+  let cur = ctrl.element;
+  let found = false;
+  while (cur && cur !== document.body && cur !== document.documentElement) {
+    const pos = window.getComputedStyle(cur).position;
+    if (pos === 'sticky' || pos === 'fixed') {
+      found = true;
+      break;
+    }
+    cur = cur.parentElement;
+  }
+  ctrl._isStickyOrFixed = found;
+  return found;
+}
+
+function ensureSelfProxy(ctrl, rect, dpr) {
+  const el = ctrl && ctrl.element;
+  if (!el) return null;
+  let proxy = selfProxies.get(ctrl);
+  if (!proxy || proxy.el !== el) {
+    if (proxy && proxy.canvas.parentNode) {
+      proxy.canvas.parentNode.removeChild(proxy.canvas);
+    }
+    const canvas = document.createElement('canvas');
+    canvas.className = 'lg-webgl-canvas lg-self-proxy-canvas';
+    canvas.setAttribute('aria-hidden', 'true');
+    canvas.style.cssText = `
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      border-radius: inherit;
+      display: block;
+      visibility: visible;
+      z-index: 0;
+    `;
+    el.insertBefore(canvas, el.firstChild);
+    const ctx = canvas.getContext('2d', { alpha: true });
+    proxy = { canvas, ctx, el };
+    selfProxies.set(ctrl, proxy);
+  } else if (el.firstChild && proxy.canvas !== el.firstChild) {
+    el.insertBefore(proxy.canvas, el.firstChild);
+  }
+
+  const pw = Math.max(1, Math.round(rect.width * dpr));
+  const ph = Math.max(1, Math.round(rect.height * dpr));
+  if (proxy.canvas.width !== pw || proxy.canvas.height !== ph) {
+    proxy.canvas.width = pw;
+    proxy.canvas.height = ph;
+  }
+  if (proxy.canvas.style.visibility !== 'visible') {
+    proxy.canvas.style.visibility = 'visible';
+  }
+  return proxy;
+}
 
 function ensureOffscreenParentLayer(bufW, bufH) {
   if (typeof document === 'undefined') return null;
@@ -566,6 +627,11 @@ function renderAllActiveLenses() {
         proxy.canvas.style.visibility = 'hidden';
       }
     }
+    for (const proxy of selfProxies.values()) {
+      if (proxy.canvas.style.visibility !== 'hidden') {
+        proxy.canvas.style.visibility = 'hidden';
+      }
+    }
     return;
   }
 
@@ -754,6 +820,7 @@ function renderAllActiveLenses() {
 
     const primaryCtrl = group[group.length - 1].ctrl;
     const zIndex = primaryCtrl._cachedZIndex ?? 20;
+    const useSelfProxy = Boolean(isIOSDevice() && group.length === 1);
 
     if (!clustersByZ.has(zIndex)) {
       clustersByZ.set(zIndex, []);
@@ -765,7 +832,10 @@ function renderAllActiveLenses() {
       _anchorCtrl: primaryCtrl,
       _anchorLeft: group[group.length - 1].rect.left,
       _anchorTop: group[group.length - 1].rect.top,
+      _elemRect: group[0].rect,
+      _useSelfProxy: useSelfProxy,
       _useParentProxy: Boolean(
+        useSelfProxy ||
         primaryCtrl._scrollContainer ||
         (primaryCtrl.element &&
           primaryCtrl.element.parentElement &&
@@ -836,6 +906,7 @@ function renderAllActiveLenses() {
   // Render z-index layers in ascending order so higher-z glass can refract lower-z glass + its DOM content
   const sortedZEntries = [...clustersByZ.entries()].sort((a, b) => a[0] - b[0]);
   const activeProxyCtrls = new Set();
+  const activeSelfProxyCtrls = new Set();
 
   // Hide fixed layers with no fixed clusters
   for (const [zIndex, layer] of zLayers.entries()) {
@@ -935,7 +1006,11 @@ function renderAllActiveLenses() {
       const c = zClusters[i];
       if (c._useParentProxy) {
         parentClusters.push(c);
-        activeProxyCtrls.add(c._ctrls[0]);
+        if (c._useSelfProxy) {
+          activeSelfProxyCtrls.add(c._ctrls[0]);
+        } else {
+          activeProxyCtrls.add(c._ctrls[0]);
+        }
       } else {
         fixedClusters.push(c);
       }
@@ -1001,6 +1076,37 @@ function renderAllActiveLenses() {
             sourceCanvasDirty: i === 0 ? layerSourceDirty : false
           });
 
+          if (c._useSelfProxy && c._elemRect) {
+            const proxy = ensureSelfProxy(c._ctrls[0], c._elemRect, dpr);
+            if (!proxy || !proxy.ctx) continue;
+            const pw = proxy.canvas.width;
+            const ph = proxy.canvas.height;
+            proxy.ctx.clearRect(0, 0, pw, ph);
+
+            const rL = c._elemRect.left;
+            const rT = c._elemRect.top;
+            const sx = Math.max(0, Math.round(rL * dpr));
+            const sy = Math.max(0, Math.round(rT * dpr));
+            const dx = sx - Math.round(rL * dpr);
+            const dy = sy - Math.round(rT * dpr);
+            const sw = Math.min(bufW - sx, pw - dx);
+            const sh = Math.min(bufH - sy, ph - dy);
+            if (sw > 0 && sh > 0) {
+              proxy.ctx.drawImage(offscreen.canvas, sx, sy, sw, sh, dx, dy, sw, sh);
+            }
+
+            renderedLowerItems.push({
+              canvas: proxy.canvas,
+              isProxy: true,
+              boxLeft: rL,
+              boxTop: rT,
+              boxRight: c._elemRect.right,
+              boxBottom: c._elemRect.bottom,
+              ctrls: c._ctrls
+            });
+            continue;
+          }
+
           const proxy = ensureParentProxy(
             c._ctrls,
             c._boxLeft,
@@ -1038,9 +1144,14 @@ function renderAllActiveLenses() {
     }
   }
 
-  // Hide parent proxies not active this frame
+  // Hide parent & self proxies not active this frame
   for (const [ctrl, proxy] of parentProxies.entries()) {
     if (!activeProxyCtrls.has(ctrl) && proxy.canvas.style.visibility !== 'hidden') {
+      proxy.canvas.style.visibility = 'hidden';
+    }
+  }
+  for (const [ctrl, proxy] of selfProxies.entries()) {
+    if (!activeSelfProxyCtrls.has(ctrl) && proxy.canvas.style.visibility !== 'hidden') {
       proxy.canvas.style.visibility = 'hidden';
     }
   }
@@ -1174,6 +1285,8 @@ export function attachGlobalStageListeners() {
     for (const ctrl of controllerRegistry) {
       ctrl.invalidateRect();
       ctrl._clipAncestors = null;
+      ctrl._cssPosition = '';
+      ctrl._isStickyOrFixed = undefined;
     }
     cachedBodyBg = '';
     domCacheDirty = true;

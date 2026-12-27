@@ -104,6 +104,21 @@ export function isSafariBrowser() {
   return cachedIsSafari;
 }
 
+let cachedIsIOS = null;
+
+/**
+ * Returns true if running on Apple iOS / iPadOS (iPhone, iPad, iPod)
+ */
+export function isIOSDevice() {
+  if (cachedIsIOS !== null) return cachedIsIOS;
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  cachedIsIOS =
+    /iPhone|iPad|iPod/i.test(ua) ||
+    (/Macintosh/i.test(ua) && typeof navigator.maxTouchPoints === 'number' && navigator.maxTouchPoints > 1);
+  return cachedIsIOS;
+}
+
 /**
  * Resolves optimal DPR (Device Pixel Ratio) using Butteraugli-calibrated
  * psychovisual thresholds so frosted surfaces don't overspend GPU/CPU fill-rate.
