@@ -354,7 +354,7 @@ void main() {
 
 ${evalSceneBody}
 
-  if (d > 0.5) {
+  if (d > 0.85) {
     if (d < 50.0 * u_dpr) {
       mediump vec4 shadow = calcDropShadow(p);
       if (shadow.a > 0.001) {
@@ -364,7 +364,7 @@ ${evalSceneBody}
     ${emptyOut}
   }
 
-  mediump float edgeAlpha = clamp(0.5 - d, 0.0, 1.0);
+  mediump float edgeAlpha = smoothstep(0.85, -0.85, d);
   if (edgeAlpha <= 0.0) {
     ${emptyOut}
   }

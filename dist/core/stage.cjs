@@ -61,9 +61,9 @@ function getBodyBg() {
   return cachedBodyBgClean;
 }
 
-function ensureStageBuffers(customDpr = 0) {
+function ensureStageBuffers(customDpr = 0, frosted = 0) {
   if (typeof document === 'undefined') return false;
-  const dpr = getDevicePixelRatio(customDpr);
+  const dpr = getDevicePixelRatio(customDpr, frosted);
   const docEl = document.documentElement;
   const vw = window.innerWidth || (docEl ? docEl.clientWidth : 1024);
   const vh = window.innerHeight || (docEl ? docEl.clientHeight : 768);
@@ -336,9 +336,9 @@ function isFullViewportCanvas(c, vw, vh) {
   );
 }
 
-function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0, clusterBoxes = null) {
-  if (!ensureStageBuffers(customDpr)) return;
-  const dpr = getDevicePixelRatio(customDpr);
+function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0, clusterBoxes = null, frosted = 0) {
+  if (!ensureStageBuffers(customDpr, frosted)) return;
+  const dpr = getDevicePixelRatio(customDpr, frosted);
   const bw = stageCanvas.width;
   const bh = stageCanvas.height;
   const vw = Math.round(bw / dpr);
@@ -567,7 +567,7 @@ function renderAllActiveLenses() {
     return;
   }
 
-  const dpr = getDevicePixelRatio(activeDpr);
+  const dpr = getDevicePixelRatio(activeDpr, maxFrosted);
   const bufW = Math.max(1, Math.round(vw * dpr));
   const bufH = Math.max(1, Math.round(vh * dpr));
 
@@ -821,7 +821,7 @@ function renderAllActiveLenses() {
   let activeSourceCanvas = stageCanvas;
   const needsCapture = stageDirty || !stageCanvas || !stageCtx || anyMissingTex;
   if (needsCapture) {
-    activeSourceCanvas = captureViewportStage(activeDpr, scanMinY, scanMaxY, activeClusterBoxes) || stageCanvas;
+    activeSourceCanvas = captureViewportStage(activeDpr, scanMinY, scanMaxY, activeClusterBoxes, maxFrosted) || stageCanvas;
     stageDirty = false;
   } else if (
     !domCacheHasContent &&

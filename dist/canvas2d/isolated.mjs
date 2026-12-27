@@ -14,7 +14,7 @@ import { buildElementLUT } from './lut.mjs';
  */
 export function renderIsolatedController(ctrl, rect, { stageCtx, blurCtx }) {
   if (!ctrl || !ctrl._canvas || !ctrl._ctx || !stageCtx) return;
-  const dpr = getDevicePixelRatio(ctrl.options.dpr);
+  const dpr = getDevicePixelRatio(ctrl.options.dpr, ctrl.options.frosted);
   const w = Math.max(16, Math.round(rect.width * dpr));
   const h = Math.max(16, Math.round(rect.height * dpr));
   const rad = ctrl._getRadius();
