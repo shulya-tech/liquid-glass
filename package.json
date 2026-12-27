@@ -21,8 +21,7 @@
     "vue",
     "svelte",
     "angular",
-    "solidjs",
-    "zero-webgl"
+    "solidjs"
   ],
   "type": "module",
   "main": "./dist/index.cjs",
