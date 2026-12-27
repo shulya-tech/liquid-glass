@@ -10,6 +10,7 @@
 **`@shulya/liquid-glass`** is an ultra-fast, hardware-accelerated optical liquid glass engine for modern web applications. Turn any HTML container, card, navigation bar, modal, or interactive element into realistic, refractive **Liquid Glass** with real-time controls over **`rim`**, **`ior`**, **`height`**, **`frosted`**, and organic **`fusionDistance`** (liquid surface merging across shared `zIndex` layers).
 
 - **Live Interactive Demo:** [https://liquid.shulya.tech](https://liquid.shulya.tech)
+- **Documentation (Wiki):** [https://github.com/shulya-tech/liquid-glass/wiki](https://github.com/shulya-tech/liquid-glass/wiki)
 - **NPM Package:** [https://www.npmjs.com/package/@shulya/liquid-glass](https://www.npmjs.com/package/@shulya/liquid-glass)
 - **GitHub Repository:** [https://github.com/shulya-tech/liquid-glass](https://github.com/shulya-tech/liquid-glass)
 
@@ -60,8 +61,8 @@ Here is how `@shulya/liquid-glass` compares:
 5. **0% Load When Idle (Energy Efficient)**  
    The rendering loop is strictly demand-driven via `requestAnimationFrame`. When elements are stationary, **CPU and GPU usage is exactly 0%**—no background animation timers or unnecessary repaint cycles.
 
-6. **Adaptive DPR Optimization**  
-   Modern smartphones have ultra-dense 400+ PPI displays (DPR 3.0+). Rendering millions of refractive pixels at DPR 3.0 saturates mobile GPU memory buses. By default (`dpr: 0`), the engine automatically selects `1.5` for compact UI elements and `1.0` for wide surfaces (`>= 700px`), and accepts custom `dpr` overrides (`0.5–3.0`) for fine-grained Retina tuning.
+6. **Butteraugli-Calibrated Adaptive DPR & Viewport Culling**  
+   By default (`dpr: 0`), the engine automatically selects a perceptually calibrated DPR based on `frosted` level and browser/device (`2.0` → `1.5` → `1.25` → `1.0` on desktop; `1.35` → `1.2` → `1.05` → `1.0` on mobile and Apple Safari) with smooth `smoothstep` SDF edge anti-aliasing. Off-screen elements are automatically culled via `IntersectionObserver`, and scrollable containers use lightweight parent-mounted 2D proxy canvases fed by a single offscreen WebGL context.
 
 ---
 
@@ -99,7 +100,7 @@ npm run dev
 Open **`http://localhost:5173`** to test:
 - Dragging glass bodies across gradients, text, and patterns with zero-overhead `scheduleStageRedraw(false)` tracking.
 - Bringing shapes together to observe organic liquid fusion (`fusionDistance` on shared `zIndex`).
-- Adaptive Retina DPR scaling (`computeOptimalDpr`) across desktop and high-DPR mobile devices.
+- Adaptive Butteraugli-calibrated Retina DPR scaling across desktop, Safari, and high-DPR mobile devices.
 - Adjusting **`Bevel Rim`**, **`Refraction (IOR)`**, **`Thickness (Height)`**, and **`Frosted Glass`**.
 
 ---
@@ -113,10 +114,10 @@ Every component, hook, directive, and controller accepts the following configura
 | **`rim`** | `number` | **`16`** | `4` | `48` | Width of the curved perimeter bevel and specular highlight (in `px`). |
 | **`ior`** | `number` | **`1.46`** | `1.05` | `2.20` | Optical Index of Refraction controlling background bending intensity. |
 | **`height`** | `number` | **`18`** | `2` | `50` | Apparent elevation and optical thickness of the glass slab (in `px`). |
-| **`frosted`** | `number` | **`0`** | `0` | `32` | Hardware Gaussian surface diffusion radius in `px` (`0` = crystal clear, `>0` = frosted satin glass). Always prefer over CSS `backdrop-filter`. |
+| **`frosted`** | `number` | **`0`** | `0` | `32` | Hardware two-pass separable surface blur radius in `px` (`0` = crystal clear, `>0` = frosted satin glass). Always prefer over CSS `backdrop-filter`. |
 | **`fusionDistance`** | `number` | **`88`** | `10` | `200` | Distance threshold (in `px`) for liquid bridge formation between adjacent elements sharing the same `z-index`. |
-| **`zIndex`** | `number` | `auto` | — | — | Layer index controlling stacking order and liquid merging. Elements with the **exact same `z-index` automatically fuse** like physical liquid drops; elements with different `z-index` slide independently as separate optical layers. |
-| **`dpr`** | `number` | **`0`** | `0.5` | `3.0` | Custom device pixel ratio override (`0` = automatic: `1.5` for compact elements, `1.0` for elements `>= 700px` wide). |
+| **`zIndex`** | `number` | `auto` | — | — | Layer index controlling stacking order and liquid merging. Elements with the **exact same `z-index` automatically fuse** like physical liquid drops; elements with different `z-index` slide independently as separate optical layers (higher layers refract lower layers and their DOM content). |
+| **`dpr`** | `number` | **`0`** | `0.5` | `3.0` | Custom device pixel ratio override (`0` = Butteraugli-calibrated automatic DPR based on `frosted` and device/Safari). |
 | **`enabled`** | `boolean` | **`true`** | — | — | Dynamically enable or pause the Liquid Glass optical effect. |
 | **`borderRadius`** | `number \| null` | `null` | `0` | `999` | Optional corner radius override in `px` (inherits CSS `border-radius` by default). |
 
@@ -341,6 +342,21 @@ glass.update({
 // Check or toggle GPU/CPU backends programmatically:
 console.log("Using WebGL:", isWebGLActive()); // true
 setUseWebGL(false); // switches to 2D Canvas fallback
+```
+
+---
+
+## Custom WebGL Background Canvases
+
+If you render a custom animated WebGL `<canvas>` behind Liquid Glass elements, initialize its context with `preserveDrawingBuffer: true` so the stage compositor can sample the live background without reading a cleared black buffer:
+
+```js
+const gl = canvas.getContext('webgl', {
+  alpha: false,
+  antialias: true,
+  preserveDrawingBuffer: true,
+  powerPreference: 'high-performance'
+});
 ```
 
 ---
