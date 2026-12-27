@@ -530,19 +530,6 @@ export function paintDomSurfaces(
         if (r.width > 0 && r.height > 0 && (r.bottom < minY - 250 || r.top > maxY + 250)) {
           continue;
         }
-        const childStyle = window.getComputedStyle(child);
-        if (childStyle.display === 'none' || parseFloat(childStyle.opacity) === 0) {
-          continue;
-        }
-        const ov = childStyle.overflow;
-        const ovX = childStyle.overflowX;
-        const ovY = childStyle.overflowY;
-        if (
-          (ov === 'hidden' || ov === 'clip' || ovX === 'hidden' || ovX === 'clip' || ovY === 'hidden' || ovY === 'clip') &&
-          (r.width <= 0 || r.height <= 0)
-        ) {
-          continue;
-        }
         allEls.push(child);
         if (tag !== 'svg' && child.children && child.children.length > 0) {
           visit(child);
