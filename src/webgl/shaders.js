@@ -284,7 +284,10 @@ uniform vec4 u_tints[MAX_ELEMENTS];`;
   }
 
   mediump float outAlpha = edgeAlpha * max(gSample.a, clamp(activeTintA + dot(highlightCol, vec3(0.333)), 0.0, 1.0));
-  mediump vec3 finalRgb = bgCol * invTA + mTint.rgb * activeTintA + highlightCol;
+  mediump float clearMode = 1.0 - step(0.001, u_frosted);
+  mediump vec3 opticalTrans = bgCol * mix(vec3(1.0), mTint.rgb, activeTintA * 0.85) + mTint.rgb * (activeTintA * 0.15);
+  mediump vec3 frostedMix = bgCol * invTA + mTint.rgb * activeTintA;
+  mediump vec3 finalRgb = mix(frostedMix, opticalTrans, clearMode) + highlightCol;
   mediump vec3 clampedRgb = clamp(finalRgb, 0.0, 1.0);
   gl_FragColor = vec4(clampedRgb * outAlpha, outAlpha);`;
 
