@@ -253,8 +253,7 @@ ${evalSceneBody}
   }
 
   mediump vec4 mTint = tint;
-  mediump float frostedFactor = clamp(u_frosted / 10.0, 0.0, 1.0);
-  mediump float activeTintA = mix(min(mTint.a, 0.03), mTint.a, frostedFactor);
+  mediump float activeTintA = mTint.a;
   mediump float invTA = 1.0 - activeTintA;
 
   vec2 offset = vec2(0.0);

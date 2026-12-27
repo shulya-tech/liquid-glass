@@ -203,6 +203,50 @@ function ensureParentProxy(clusterCtrls, boxLeft, boxTop, boxRight, boxBottom, d
   return proxy;
 }
 
+let viewportObserver = null;
+
+function ensureViewportObserver() {
+  if (viewportObserver || typeof IntersectionObserver === 'undefined') return viewportObserver;
+  viewportObserver = new IntersectionObserver(
+    (entries) => {
+      let becameVisible = false;
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        const ctrl = entry.target && entry.target._lgController;
+        if (!ctrl) continue;
+        const wasVisible = ctrl._inViewport !== false;
+        ctrl._inViewport = entry.isIntersecting;
+        if (entry.isIntersecting && !wasVisible) {
+          ctrl.invalidateRect();
+          becameVisible = true;
+        }
+      }
+      if (becameVisible) {
+        domCacheDirty = true;
+        stageDirty = true;
+        scheduleStageRedraw(true);
+      }
+    },
+    { rootMargin: '200px' }
+  );
+  return viewportObserver;
+}
+
+exports.observeControllerVisibility = function observeControllerVisibility(ctrl) {
+  if (!ctrl || !ctrl.element) return;
+  const obs = ensureViewportObserver();
+  if (obs) {
+    obs.observe(ctrl.element);
+  } else {
+    ctrl._inViewport = true;
+  }
+}
+
+exports.unobserveControllerVisibility = function unobserveControllerVisibility(ctrl) {
+  if (!ctrl || !ctrl.element || !viewportObserver) return;
+  viewportObserver.unobserve(ctrl.element);
+}
+
 exports.isWebGLActive = function isWebGLActive() {
   for (const layer of zLayers.values()) {
     if (layer.renderer) return true;
@@ -459,7 +503,7 @@ function renderAllActiveLenses() {
   let activeDpr = 0;
 
   for (const ctrl of controllerRegistry) {
-    if (!ctrl._mounted || !ctrl.enabled || !ctrl.element) {
+    if (!ctrl._mounted || !ctrl.enabled || !ctrl.element || ctrl._inViewport === false) {
       continue;
     }
     const r = ctrl.getRect ? ctrl.getRect() : ctrl.element.getBoundingClientRect();
@@ -953,8 +997,10 @@ function renderAllActiveLenses() {
   if (webglFallbackNeeded) {
     for (let i = 0; i < isolated.length; i++) {
       const { ctrl, rect } = isolated[i];
-      if (ctrl._canvas) ctrl._canvas.style.visibility = 'visible';
-      renderIsolatedController(ctrl, rect, { stageCtx, blurCtx: stageCtx });
+      if (ctrl._ensureFallbackCanvas()) {
+        if (ctrl._canvas) ctrl._canvas.style.visibility = 'visible';
+        renderIsolatedController(ctrl, rect, { stageCtx, blurCtx: stageCtx });
+      }
     }
   }
 
@@ -1096,7 +1142,14 @@ exports.attachGlobalStageListeners = function attachGlobalStageListeners() {
   let lastAmbientTime = 0;
   const ambientTick = (timestamp) => {
     if (controllerRegistry.size > 0 && hasLiveBackgroundCanvas()) {
-      if (timestamp - lastAmbientTime >= 33) {
+      let anyVisible = false;
+      for (const ctrl of controllerRegistry) {
+        if (ctrl._mounted && ctrl.enabled && ctrl._inViewport !== false) {
+          anyVisible = true;
+          break;
+        }
+      }
+      if (anyVisible && timestamp - lastAmbientTime >= 33) {
         lastAmbientTime = timestamp;
         stageDirty = true;
         scheduleStageRedraw(true);

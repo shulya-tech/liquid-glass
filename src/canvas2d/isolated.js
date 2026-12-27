@@ -65,9 +65,7 @@ export function renderIsolatedController(ctrl, rect, { stageCtx, blurCtx }) {
   const lensData = lensImg.data;
 
   // Start with tinted interior copy
-  const [tR, tG, tB, rawTA] = ctrl._tint;
-  const frostedFactor = Math.min(1.0, Math.max(0.0, (ctrl.options.frosted || 0) / 10.0));
-  const tA = Math.min(rawTA, 0.03) + (rawTA - Math.min(rawTA, 0.03)) * frostedFactor;
+  const [tR, tG, tB, tA] = ctrl._tint;
   const invTA = 1.0 - tA;
   const offsets = lut.offsets;
   const dispMap = lut.dispMap;
