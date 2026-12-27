@@ -125,7 +125,7 @@ function isStickyOrFixed(ctrl) {
   return found;
 }
 
-function ensureSelfProxy(ctrl, rect, dpr) {
+function ensureSelfProxy(ctrl, elemRect, boxLeft, boxTop, boxRight, boxBottom, dpr) {
   const el = ctrl && ctrl.element;
   if (!el) return null;
   let proxy = selfProxies.get(ctrl);
@@ -138,14 +138,12 @@ function ensureSelfProxy(ctrl, rect, dpr) {
     canvas.setAttribute('aria-hidden', 'true');
     canvas.style.cssText = `
       position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
+      left: 0;
+      top: 0;
       pointer-events: none;
-      border-radius: inherit;
       display: block;
       visibility: visible;
-      z-index: 0;
+      z-index: -1;
     `;
     el.insertBefore(canvas, el.firstChild);
     const ctx = canvas.getContext('2d', { alpha: true });
@@ -155,12 +153,24 @@ function ensureSelfProxy(ctrl, rect, dpr) {
     el.insertBefore(proxy.canvas, el.firstChild);
   }
 
-  const pw = Math.max(1, Math.round(rect.width * dpr));
-  const ph = Math.max(1, Math.round(rect.height * dpr));
+  const localLeft = boxLeft - elemRect.left - el.clientLeft;
+  const localTop = boxTop - elemRect.top - el.clientTop;
+  const cssW = Math.max(1, boxRight - boxLeft);
+  const cssH = Math.max(1, boxBottom - boxTop);
+  const pw = Math.max(1, Math.round(cssW * dpr));
+  const ph = Math.max(1, Math.round(cssH * dpr));
   if (proxy.canvas.width !== pw || proxy.canvas.height !== ph) {
     proxy.canvas.width = pw;
     proxy.canvas.height = ph;
   }
+  const sLeft = `${localLeft}px`;
+  const sTop = `${localTop}px`;
+  const sW = `${cssW}px`;
+  const sH = `${cssH}px`;
+  if (proxy._sLeft !== sLeft) { proxy.canvas.style.left = sLeft; proxy._sLeft = sLeft; }
+  if (proxy._sTop !== sTop) { proxy.canvas.style.top = sTop; proxy._sTop = sTop; }
+  if (proxy._sW !== sW) { proxy.canvas.style.width = sW; proxy._sW = sW; }
+  if (proxy._sH !== sH) { proxy.canvas.style.height = sH; proxy._sH = sH; }
   if (proxy.canvas.style.visibility !== 'visible') {
     proxy.canvas.style.visibility = 'visible';
   }
@@ -1075,18 +1085,24 @@ function renderAllActiveLenses() {
           });
 
           if (c._useSelfProxy && c._elemRect) {
-            const proxy = ensureSelfProxy(c._ctrls[0], c._elemRect, dpr);
+            const proxy = ensureSelfProxy(
+              c._ctrls[0],
+              c._elemRect,
+              c._boxLeft,
+              c._boxTop,
+              c._boxRight,
+              c._boxBottom,
+              dpr
+            );
             if (!proxy || !proxy.ctx) continue;
             const pw = proxy.canvas.width;
             const ph = proxy.canvas.height;
             proxy.ctx.clearRect(0, 0, pw, ph);
 
-            const rL = c._elemRect.left;
-            const rT = c._elemRect.top;
-            const sx = Math.max(0, Math.round(rL * dpr));
-            const sy = Math.max(0, Math.round(rT * dpr));
-            const dx = sx - Math.round(rL * dpr);
-            const dy = sy - Math.round(rT * dpr);
+            const sx = Math.max(0, Math.round(c._boxLeft * dpr));
+            const sy = Math.max(0, Math.round(c._boxTop * dpr));
+            const dx = sx - Math.round(c._boxLeft * dpr);
+            const dy = sy - Math.round(c._boxTop * dpr);
             const sw = Math.min(bufW - sx, pw - dx);
             const sh = Math.min(bufH - sy, ph - dy);
             if (sw > 0 && sh > 0) {
@@ -1096,10 +1112,10 @@ function renderAllActiveLenses() {
             renderedLowerItems.push({
               canvas: proxy.canvas,
               isProxy: true,
-              boxLeft: rL,
-              boxTop: rT,
-              boxRight: c._elemRect.right,
-              boxBottom: c._elemRect.bottom,
+              boxLeft: c._boxLeft,
+              boxTop: c._boxTop,
+              boxRight: c._boxRight,
+              boxBottom: c._boxBottom,
               ctrls: c._ctrls
             });
             continue;

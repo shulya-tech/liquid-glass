@@ -113,7 +113,7 @@ export class WebGLGlassRenderer {
       0,
       gl.RGBA,
       256,
-      1,
+      2,
       0,
       gl.RGBA,
       gl.UNSIGNED_BYTE,

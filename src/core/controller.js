@@ -77,7 +77,9 @@ export class LiquidGlassController {
         this.element.style.position = 'relative';
       }
     }
-    this.element.style.overflow = 'hidden';
+    if (!this.element.style.isolation) {
+      this.element.style.isolation = 'isolate';
+    }
 
     // Read element's intended CSS background tint, then make CSS background transparent
     // so the individual canvas lens / fused cluster renders the refracted + tinted pixels directly!
@@ -142,6 +144,7 @@ export class LiquidGlassController {
   _ensureFallbackCanvas() {
     if (this._canvas && this._ctx) return true;
     if (!this.element || typeof document === 'undefined') return false;
+    this.element.style.overflow = 'hidden';
     const canvas = document.createElement('canvas');
     canvas.className = 'lg-lens-canvas';
     canvas.setAttribute('aria-hidden', 'true');
@@ -151,7 +154,7 @@ export class LiquidGlassController {
       width: 100%;
       height: 100%;
       pointer-events: none;
-      z-index: 0;
+      z-index: -1;
       border-radius: inherit;
       display: block;
       visibility: visible;

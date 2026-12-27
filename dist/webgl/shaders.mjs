@@ -209,21 +209,19 @@ vec3 evalElementGrad(vec2 p, vec4 rect, float rad) {
 
 ${mapSceneBody}
 
-mediump float shadowGaussCDF(float d, float blur) {
+mediump float shadowLookup(float d, float blur) {
   float sigma = max(0.5, blur * 0.5);
-  float x = clamp(d / sigma, -5.0, 5.0);
-  return 1.0 / (1.0 + exp(1.702 * x));
+  float u = clamp((d / sigma + 5.0) * 0.1, 0.0, 1.0);
+  return ${tex2D}(u_lut, vec2((u * 255.0 + 0.5) / 256.0, 0.75)).r;
 }
 
-mediump vec4 calcDropShadow(vec2 p) {
-  vec2 off1 = vec2(0.0, 14.0 * u_dpr);
-  float blur1 = 28.0 * u_dpr;
-  mediump float a1 = shadowGaussCDF(mapSceneDist(p - off1), blur1) * 0.16;
-
-  vec2 off2 = vec2(0.0, 2.0 * u_dpr);
-  float blur2 = 6.0 * u_dpr;
-  mediump float a2 = shadowGaussCDF(mapSceneDist(p - off2), blur2) * 0.06;
-
+mediump vec4 calcDropShadow(vec2 p, float d, vec2 grad) {
+  float d1 = u_hasFusedElements > 0.5
+    ? mapSceneDist(p - vec2(0.0, 14.0 * u_dpr))
+    : d - grad.y * (14.0 * u_dpr);
+  float d2 = d - grad.y * (2.0 * u_dpr);
+  mediump float a1 = shadowLookup(d1, 28.0 * u_dpr) * 0.16;
+  mediump float a2 = shadowLookup(d2, 6.0 * u_dpr) * 0.06;
   mediump float totalA = a1 + a2 - a1 * a2;
   return vec4(0.0, 0.0, 0.0, totalA);
 }
@@ -246,7 +244,7 @@ ${evalSceneBody}
 
   if (d > 0.85) {
     if (d < 50.0 * u_dpr) {
-      mediump vec4 shadow = calcDropShadow(p);
+      mediump vec4 shadow = calcDropShadow(p, d, grad);
       if (shadow.a > 0.001) {
         ${shadowOut}
       }
@@ -273,7 +271,7 @@ ${evalSceneBody}
 
   if (d < 0.0 && -d < u_rim) {
     float u = -d / max(u_rim, 1.0);
-    mediump vec4 lut = ${tex2D}(u_lut, vec2((u * 255.0 + 0.5) / 256.0, 0.5));
+    mediump vec4 lut = ${tex2D}(u_lut, vec2((u * 255.0 + 0.5) / 256.0, 0.25));
     float gain = float(lut.r) * 3.0;
     mediump float sheen = lut.b * 32.0;
     disp = float(lut.a) * 0.025;
@@ -292,7 +290,7 @@ ${evalSceneBody}
   float absD = abs(d);
   if (absD < 3.0) {
     float gPos = absD * 0.33;
-    mediump vec4 gLut = ${tex2D}(u_lut, vec2((gPos * 255.0 + 0.5) / 256.0, 0.5));
+    mediump vec4 gLut = ${tex2D}(u_lut, vec2((gPos * 255.0 + 0.5) / 256.0, 0.25));
     glintVal = gLut.g * 255.0 * slopeFactor;
   }
 

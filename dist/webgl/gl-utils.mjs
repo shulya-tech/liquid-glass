@@ -3,7 +3,7 @@
  * Shader compilation, program linking, and optical LUT texture generation
  */
 
-import { _T0, _T1, _T2, _T4 } from '../tables.mjs';
+import { _T0, _T1, _T2, _T4, _S0 } from '../tables.mjs';
 
 /**
  * Compiles a WebGL shader from GLSL source
@@ -47,15 +47,14 @@ export function createProgram(gl, vsSource, fsSource) {
 }
 
 /**
- * Packs precomputed empirical tables into a 256x1 RGBA8 texture:
- * R: _T0 (Fresnel gain curve, scaled / 3.0)
- * G: _T1 (Edge glint highlight)
- * B: _T2 (Top specular sheen, scaled / 32.0)
- * A: _T4 (Chromatic dispersion, scaled / 0.025)
- * @returns {Uint8Array} Packed 1024-byte RGBA buffer
+ * Packs precomputed empirical tables into a 256x2 RGBA8 LUT texture buffer:
+ * Row 0 (v=0.25): _T0 (Fresnel gain), _T1 (Edge glint), _T2 (Top sheen), _T4 (Chromatic dispersion)
+ * Row 1 (v=0.75): _S0 (Precomputed shadow attenuation profile)
+ * @returns {Uint8Array} Packed 2048-byte RGBA buffer
  */
 export function createLutTextureData() {
-  const data = new Uint8Array(256 * 4);
+  const data = new Uint8Array(256 * 2 * 4);
+  const row1Offset = 256 * 4;
   for (let i = 0; i < 256; i++) {
     const r = Math.min(255, Math.max(0, Math.round((_T0[i] / 3.0) * 255)));
     const g = Math.min(255, Math.max(0, Math.round(_T1[i])));
@@ -66,6 +65,12 @@ export function createLutTextureData() {
     data[idx + 1] = g;
     data[idx + 2] = b;
     data[idx + 3] = a;
+
+    const s = Math.min(255, Math.max(0, Math.round(_S0[i] * 255)));
+    data[row1Offset + idx] = s;
+    data[row1Offset + idx + 1] = s;
+    data[row1Offset + idx + 2] = s;
+    data[row1Offset + idx + 3] = 255;
   }
   return data;
 }
