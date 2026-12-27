@@ -1,7 +1,6 @@
 # `@shulya/liquid-glass`
 
 [![npm version](https://img.shields.io/npm/v/@shulya/liquid-glass?style=flat-square&color=007aff)](https://www.npmjs.com/package/@shulya/liquid-glass)
-[![npm beta](https://img.shields.io/npm/v/@shulya/liquid-glass/beta?style=flat-square&color=af52de&label=npm%20beta)](https://www.npmjs.com/package/@shulya/liquid-glass?activeTab=versions)
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-liquid.shulya.tech-ff2d55?style=flat-square)](https://liquid.shulya.tech)
 [![GitHub Repo](https://img.shields.io/badge/GitHub-shulya--tech%2Fliquid--glass-181717?style=flat-square&logo=github)](https://github.com/shulya-tech/liquid-glass)
 [![GPU Accelerated](https://img.shields.io/badge/Engine-Screen--Space%20WebGL%20%2B%20Canvas%20Fallback-30d158?style=flat-square)](#why-shulyaliquid-glass)
@@ -31,19 +30,19 @@
 
 ## Why `@shulya/liquid-glass`? (Comparison with Other Approaches)
 
-Most attempts to bring Apple-style "liquid glass" to the web fall into four traps: heavy 3D game engines, sluggish SVG filters, static PNG/video illusions, or complex unoptimized raymarching shaders. 
+Most attempts to bring Apple-style "liquid glass" to the web fall into four traps: heavy 3D game engines, sluggish SVG filters, static PNG/video illusions, or complex unoptimized raymarching shaders.
 
 Here is how `@shulya/liquid-glass` compares:
 
-| Feature / Metric | Three.js / Spline (3D) | SVG `<feDisplacementMap>` | CSS `backdrop-filter` | `@shulya/liquid-glass` |
-| :--- | :---: | :---: | :---: | :---: |
-| **Runtime Bundle Size** | **600 KB – 2 MB+** ❌ | ~0 KB | 0 KB | **< 15 KB** (Zero Dependencies) ⚡ |
-| **Mobile Performance** | 15–30 FPS (Low FPS) ❌ | 5–15 FPS (CPU Bottleneck) ❌ | 60 FPS (Blur only) | **60–120 FPS** (Native Hardware Speed) 🚀 |
-| **Physical Refraction** | Yes (Expensive 3D meshes) | Fake 2D mapping (jagged) ❌ | None (Only Gaussian blur) ❌ | **True Snell's Law Refraction** (Optical LUT) ✅ |
-| **Chromatic Dispersion** | Heavy Multi-Pass Shader ❌ | None ❌ | None ❌ | **RGB Wavelength Splitting** ($O(1)$) ✅ |
-| **Liquid Fusion / Merging** | Complex Metaballs / Marching Cubes ❌ | `<feColorMatrix>` blur hack (messy) ❌ | Not Possible ❌ | **Analytic Continuous $C^1$ SDF Fusion** ✅ |
-| **Idle Resource Usage** | High continuous GPU draw ❌ | High CPU load during interaction ❌ | Zero | **0% Idle Load (On-Demand RAF)** ⚡ |
-| **Fallback & Compatibility** | Fails without WebGL ❌ | Inconsistent cross-browser ❌ | Universal | **Auto WebGL + 2D Canvas Fallback** (Works Everywhere) 🛡️ |
+| Feature / Metric             |        Three.js / Spline (3D)         |       SVG `<feDisplacementMap>`        |    CSS `backdrop-filter`     |                  `@shulya/liquid-glass`                   |
+| :--------------------------- | :-----------------------------------: | :------------------------------------: | :--------------------------: | :-------------------------------------------------------: |
+| **Runtime Bundle Size**      |         **600 KB – 2 MB+** ❌         |                 ~0 KB                  |             0 KB             |            **< 15 KB** (Zero Dependencies) ⚡             |
+| **Mobile Performance**       |        15–30 FPS (Low FPS) ❌         |      5–15 FPS (CPU Bottleneck) ❌      |      60 FPS (Blur only)      |         **60–120 FPS** (Native Hardware Speed) 🚀         |
+| **Physical Refraction**      |       Yes (Expensive 3D meshes)       |      Fake 2D mapping (jagged) ❌       | None (Only Gaussian blur) ❌ |     **True Snell's Law Refraction** (Optical LUT) ✅      |
+| **Chromatic Dispersion**     |      Heavy Multi-Pass Shader ❌       |                None ❌                 |           None ❌            |         **RGB Wavelength Splitting** ($O(1)$) ✅          |
+| **Liquid Fusion / Merging**  | Complex Metaballs / Marching Cubes ❌ | `<feColorMatrix>` blur hack (messy) ❌ |       Not Possible ❌        |        **Analytic Continuous $C^1$ SDF Fusion** ✅        |
+| **Idle Resource Usage**      |      High continuous GPU draw ❌      |  High CPU load during interaction ❌   |             Zero             |            **0% Idle Load (On-Demand RAF)** ⚡            |
+| **Fallback & Compatibility** |        Fails without WebGL ❌         |     Inconsistent cross-browser ❌      |          Universal           | **Auto WebGL + 2D Canvas Fallback** (Works Everywhere) 🛡️ |
 
 ### Key Architectural Advantages:
 
@@ -99,6 +98,7 @@ npm run dev
 ```
 
 Open **`http://localhost:5173`** to test:
+
 - Dragging glass bodies across gradients, text, and patterns with zero-overhead `scheduleStageRedraw(false)` tracking.
 - Bringing shapes together to observe organic liquid fusion (`fusionDistance` on shared `zIndex`).
 - Adaptive Butteraugli-calibrated Retina DPR scaling across desktop, Safari, and high-DPR mobile devices.
@@ -110,17 +110,17 @@ Open **`http://localhost:5173`** to test:
 
 Every component, hook, directive, and controller accepts the following configuration:
 
-| Parameter | Type | Default | Min | Max | Description |
-| :--- | :---: | :---: | :---: | :---: | :--- |
-| **`rim`** | `number` | **`16`** | `4` | `48` | Width of the curved perimeter bevel and specular highlight (in `px`). |
-| **`ior`** | `number` | **`1.46`** | `1.05` | `2.20` | Optical Index of Refraction controlling background bending intensity. |
-| **`height`** | `number` | **`18`** | `2` | `50` | Apparent elevation and optical thickness of the glass slab (in `px`). |
-| **`frosted`** | `number` | **`0`** | `0` | `32` | Hardware two-pass separable surface blur radius in `px` (`0` = crystal clear, `>0` = frosted satin glass). Always prefer over CSS `backdrop-filter`. |
-| **`fusionDistance`** | `number` | **`88`** | `10` | `200` | Distance threshold (in `px`) for liquid bridge formation between adjacent elements sharing the same `z-index`. |
-| **`zIndex`** | `number` | `auto` | — | — | Layer index controlling stacking order and liquid merging. Elements with the **exact same `z-index` automatically fuse** like physical liquid drops; elements with different `z-index` slide independently as separate optical layers (higher layers refract lower layers and their DOM content). |
-| **`dpr`** | `number` | **`0`** | `0.5` | `3.0` | Custom device pixel ratio override (`0` = Butteraugli-calibrated automatic DPR based on `frosted` and device/Safari). |
-| **`enabled`** | `boolean` | **`true`** | — | — | Dynamically enable or pause the Liquid Glass optical effect. |
-| **`borderRadius`** | `number \| null` | `null` | `0` | `999` | Optional corner radius override in `px` (inherits CSS `border-radius` by default). |
+| Parameter            |       Type       |  Default   |  Min   |  Max   | Description                                                                                                                                                                                                                                                                                       |
+| :------------------- | :--------------: | :--------: | :----: | :----: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **`rim`**            |     `number`     |  **`16`**  |  `4`   |  `48`  | Width of the curved perimeter bevel and specular highlight (in `px`).                                                                                                                                                                                                                             |
+| **`ior`**            |     `number`     | **`1.46`** | `1.05` | `2.20` | Optical Index of Refraction controlling background bending intensity.                                                                                                                                                                                                                             |
+| **`height`**         |     `number`     |  **`18`**  |  `2`   |  `50`  | Apparent elevation and optical thickness of the glass slab (in `px`).                                                                                                                                                                                                                             |
+| **`frosted`**        |     `number`     |  **`0`**   |  `0`   |  `32`  | Hardware two-pass separable surface blur radius in `px` (`0` = crystal clear, `>0` = frosted satin glass). Always prefer over CSS `backdrop-filter`.                                                                                                                                              |
+| **`fusionDistance`** |     `number`     |  **`88`**  |  `10`  | `200`  | Distance threshold (in `px`) for liquid bridge formation between adjacent elements sharing the same `z-index`.                                                                                                                                                                                    |
+| **`zIndex`**         |     `number`     |   `auto`   |   —    |   —    | Layer index controlling stacking order and liquid merging. Elements with the **exact same `z-index` automatically fuse** like physical liquid drops; elements with different `z-index` slide independently as separate optical layers (higher layers refract lower layers and their DOM content). |
+| **`dpr`**            |     `number`     |  **`0`**   | `0.5`  | `3.0`  | Custom device pixel ratio override (`0` = Butteraugli-calibrated automatic DPR based on `frosted` and device/Safari).                                                                                                                                                                             |
+| **`enabled`**        |    `boolean`     | **`true`** |   —    |   —    | Dynamically enable or pause the Liquid Glass optical effect.                                                                                                                                                                                                                                      |
+| **`borderRadius`**   | `number \| null` |   `null`   |  `0`   | `999`  | Optional corner radius override in `px` (inherits CSS `border-radius` by default).                                                                                                                                                                                                                |
 
 Constants `OPTICAL_DEFAULTS` and `OPTICAL_LIMITS` are exported from every package entry point.
 
@@ -131,7 +131,12 @@ Constants `OPTICAL_DEFAULTS` and `OPTICAL_LIMITS` are exported from every packag
 ### 1. React (`@shulya/liquid-glass/react`)
 
 ```tsx
-import { LiquidGlass, useLiquidGlass, isWebGLActive, setUseWebGL } from "@shulya/liquid-glass/react";
+import {
+  LiquidGlass,
+  useLiquidGlass,
+  isWebGLActive,
+  setUseWebGL,
+} from "@shulya/liquid-glass/react";
 
 export function GlassCard() {
   return (
@@ -352,11 +357,11 @@ setUseWebGL(false); // switches to 2D Canvas fallback
 If you render a custom animated WebGL `<canvas>` behind Liquid Glass elements, initialize its context with `preserveDrawingBuffer: true` so the stage compositor can sample the live background without reading a cleared black buffer:
 
 ```js
-const gl = canvas.getContext('webgl', {
+const gl = canvas.getContext("webgl", {
   alpha: false,
   antialias: true,
   preserveDrawingBuffer: true,
-  powerPreference: 'high-performance'
+  powerPreference: "high-performance",
 });
 ```
 
