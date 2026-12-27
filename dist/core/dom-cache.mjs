@@ -495,7 +495,12 @@ export function paintDomSurfaces(
     const tag = el.tagName;
     if (SKIP_TAGS.has(tag)) continue;
     if (isGlassOrDescendant(el)) continue;
-    if (el.getAttribute('data-lg-ignore') === 'true') continue;
+    if (
+      el.getAttribute('data-lg-ignore') === 'true' ||
+      (el.closest && el.closest('[data-lg-ignore="true"]'))
+    ) {
+      continue;
+    }
     if (tag !== 'svg' && el.closest && el.closest('svg')) continue;
 
     const r = el.getBoundingClientRect();

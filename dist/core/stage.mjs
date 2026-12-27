@@ -127,12 +127,27 @@ function ensureOffscreenParentLayer(bufW, bufH) {
   return offscreenParentLayer;
 }
 
-function ensureParentProxy(ctrl, boxLeft, boxTop, boxRight, boxBottom, dpr) {
-  const el = ctrl.element;
-  const parent = el && el.parentElement;
+function ensureParentProxy(clusterCtrls, boxLeft, boxTop, boxRight, boxBottom, dpr) {
+  const firstCtrl = clusterCtrls[0];
+  const firstEl = firstCtrl && firstCtrl.element;
+  const parent = firstEl && firstEl.parentElement;
   if (!parent) return null;
 
-  let proxy = parentProxies.get(ctrl);
+  // Find the earliest DOM sibling in `parent` among this cluster's elements
+  // so proxy.canvas is always inserted BEFORE every glass element in the cluster.
+  let earliestEl = firstEl;
+  for (let i = 1; i < clusterCtrls.length; i++) {
+    const candidate = clusterCtrls[i] && clusterCtrls[i].element;
+    if (
+      candidate &&
+      candidate.parentElement === parent &&
+      (earliestEl.compareDocumentPosition(candidate) & Node.DOCUMENT_POSITION_PRECEDING) !== 0
+    ) {
+      earliestEl = candidate;
+    }
+  }
+
+  let proxy = parentProxies.get(firstCtrl);
   if (!proxy || proxy.parent !== parent) {
     if (proxy && proxy.canvas.parentNode) {
       proxy.canvas.parentNode.removeChild(proxy.canvas);
@@ -144,7 +159,7 @@ function ensureParentProxy(ctrl, boxLeft, boxTop, boxRight, boxBottom, dpr) {
     const canvas = document.createElement('canvas');
     canvas.className = 'lg-webgl-canvas lg-parent-proxy-canvas';
     canvas.setAttribute('aria-hidden', 'true');
-    const elZ = window.getComputedStyle(el).zIndex;
+    const elZ = window.getComputedStyle(earliestEl).zIndex;
     const zRule = elZ && elZ !== 'auto' ? elZ : '0';
     canvas.style.cssText = `
       position: absolute;
@@ -155,10 +170,12 @@ function ensureParentProxy(ctrl, boxLeft, boxTop, boxRight, boxBottom, dpr) {
       visibility: visible;
       z-index: ${zRule};
     `;
-    parent.insertBefore(canvas, el);
+    parent.insertBefore(canvas, earliestEl);
     const ctx = canvas.getContext('2d', { alpha: true });
     proxy = { canvas, ctx, parent };
-    parentProxies.set(ctrl, proxy);
+    parentProxies.set(firstCtrl, proxy);
+  } else if ((earliestEl.compareDocumentPosition(proxy.canvas) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0) {
+    parent.insertBefore(proxy.canvas, earliestEl);
   }
 
   const pr = parent.getBoundingClientRect();
@@ -366,9 +383,9 @@ function getClipRect(ctrl) {
       const ovX = st.overflowX;
       const ovY = st.overflowY;
       const isScrollable =
-        ov === 'scroll' || ov === 'auto' ||
-        ovX === 'scroll' || ovX === 'auto' ||
-        ovY === 'scroll' || ovY === 'auto';
+        ov === 'scroll' || ov === 'auto' || ov === 'overlay' ||
+        ovX === 'scroll' || ovX === 'auto' || ovX === 'overlay' ||
+        ovY === 'scroll' || ovY === 'auto' || ovY === 'overlay';
       if (
         isScrollable ||
         ov === 'hidden' || ov === 'clip' ||
@@ -401,10 +418,14 @@ function getClipRect(ctrl) {
       return getClipRect(ctrl);
     }
     const ar = anc.getBoundingClientRect();
-    if (ar.left > left) left = ar.left;
-    if (ar.top > top) top = ar.top;
-    if (ar.right < right) right = ar.right;
-    if (ar.bottom < bottom) bottom = ar.bottom;
+    const cLeft = ar.left + anc.clientLeft;
+    const cTop = ar.top + anc.clientTop;
+    const cRight = cLeft + anc.clientWidth;
+    const cBottom = cTop + anc.clientHeight;
+    if (cLeft > left) left = cLeft;
+    if (cTop > top) top = cTop;
+    if (cRight < right) right = cRight;
+    if (cBottom < bottom) bottom = cBottom;
   }
 
   return { left, top, right, bottom };
@@ -510,6 +531,7 @@ function renderAllActiveLenses() {
     for (let j = i + 1; j < n; j++) {
       const zJ = visible[j].ctrl._cachedZIndex ?? 20;
       if (zI !== zJ) continue;
+      if (visible[i].ctrl._scrollContainer !== visible[j].ctrl._scrollContainer) continue;
 
       const threshJ = visible[j].ctrl.options.fusionDistance ?? DEFAULT_FUSION_DISTANCE;
       if (threshJ <= 0) continue;
@@ -830,7 +852,7 @@ function renderAllActiveLenses() {
       const c = zClusters[i];
       if (c._useParentProxy) {
         parentClusters.push(c);
-        activeProxyCtrls.add(c._anchorCtrl);
+        activeProxyCtrls.add(c._ctrls[0]);
       } else {
         fixedClusters.push(c);
       }
@@ -889,7 +911,7 @@ function renderAllActiveLenses() {
           });
 
           const proxy = ensureParentProxy(
-            c._anchorCtrl,
+            c._ctrls,
             c._boxLeft,
             c._boxTop,
             c._boxRight,
