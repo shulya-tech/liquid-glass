@@ -213,7 +213,7 @@ function getLinesFromTextNode(textNode, range, parentRect, fontSize) {
           };
           curLineText = part;
         } else if (Math.abs(wordRect.top - curLineRect.top) < Math.max(8, wordRect.height * 0.5)) {
-          curLineText += part;
+          curLineText += ' ' + part;
           curLineRect.left = Math.min(curLineRect.left, wordRect.left);
           curLineRect.right = Math.max(curLineRect.right, wordRect.right);
           curLineRect.bottom = Math.max(curLineRect.bottom, wordRect.bottom);
@@ -252,6 +252,29 @@ function drawImageElement(ctx, img, r, style) {
   if (!img.complete || img.naturalWidth === 0) return;
   try {
     ctx.save();
+    let anc = img.parentElement;
+    for (let depth = 0; depth < 4 && anc && anc !== document.body; depth++) {
+      const ancSt = window.getComputedStyle(anc);
+      const ov = ancSt.overflow;
+      const ovX = ancSt.overflowX;
+      const ovY = ancSt.overflowY;
+      if (
+        ov === 'hidden' || ov === 'clip' || ov === 'auto' || ov === 'scroll' ||
+        ovX === 'hidden' || ovX === 'clip' || ovY === 'hidden' || ovY === 'clip'
+      ) {
+        const ar = anc.getBoundingClientRect();
+        const cw = anc.clientWidth || ar.width;
+        const ch = anc.clientHeight || ar.height;
+        const ancRad = Math.min(parseFloat(ancSt.borderRadius) || 0, cw * 0.5, ch * 0.5);
+        if (ancRad > 0 && typeof ctx.roundRect === 'function') {
+          ctx.beginPath();
+          ctx.roundRect(ar.left + anc.clientLeft, ar.top + anc.clientTop, cw, ch, ancRad);
+          ctx.clip();
+        }
+      }
+      anc = anc.parentElement;
+    }
+
     const rad = Math.min(parseFloat(style.borderRadius) || 0, r.width * 0.5, r.height * 0.5);
     if (rad > 0 && typeof ctx.roundRect === 'function') {
       ctx.beginPath();
@@ -486,7 +509,35 @@ export function paintDomSurfaces(
 
   const bgCanvasZ = bgCanvas ? getEffectiveZIndex(bgCanvas) : -9999;
   const range = typeof document.createRange === 'function' ? document.createRange() : null;
-  const allEls = onlyElements || document.body.querySelectorAll('*');
+  let allEls;
+  if (onlyElements) {
+    allEls = onlyElements;
+  } else {
+    allEls = [];
+    const visit = (node) => {
+      const children = node.children;
+      if (!children) return;
+      for (let i = 0; i < children.length; i++) {
+        const child = children[i];
+        const tag = child.tagName;
+        if (SKIP_TAGS.has(tag)) continue;
+        if (isGlassOrDescendant(child)) continue;
+        if (child.getAttribute('data-lg-ignore') === 'true') continue;
+        if (tag !== 'svg' && child.closest && child.closest('svg')) continue;
+
+        const r = child.getBoundingClientRect();
+        // Skip entire off-screen subtrees that cannot intersect the active scan band
+        if (r.width > 0 && r.height > 0 && (r.bottom < minY - 250 || r.top > maxY + 250)) {
+          continue;
+        }
+        allEls.push(child);
+        if (tag !== 'svg' && child.children && child.children.length > 0) {
+          visit(child);
+        }
+      }
+    };
+    visit(document.body);
+  }
   let belowCount = 0;
   let aboveCount = 0;
 
@@ -643,7 +694,11 @@ export function paintDomSurfaces(
             ctx.fillStyle = isVisibleColor(style.color) ? style.color : '#111827';
           }
 
-          ctx.fillText(line.text, lr.left, lr.top);
+          if (lr.width > 0) {
+            ctx.fillText(line.text, lr.left, lr.top, lr.width);
+          } else {
+            ctx.fillText(line.text, lr.left, lr.top);
+          }
           if (isBelow) belowCount++;
           else aboveCount++;
 

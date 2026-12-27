@@ -7,10 +7,11 @@
  */
 
 import { DEFAULT_FUSION_DISTANCE } from '../core/options.mjs';
+import { _B0, _B1, _B2 } from '../tables.mjs';
 import {
   VS_SOURCE,
   DOWNSAMPLE_FS,
-  UPSAMPLE_FS,
+  SEPARABLE_BLUR_FS,
   FS_SOURCE_UNFUSED,
   FS_SOURCE_FUSED,
   MAX_CLUSTER_ELEMENTS
@@ -25,7 +26,7 @@ export class WebGLGlassRenderer {
       antialias: false,
       depth: false,
       stencil: false,
-      preserveDrawingBuffer: true,
+      preserveDrawingBuffer: false,
       premultipliedAlpha: true,
       powerPreference: 'high-performance',
       desynchronized: true,
@@ -47,6 +48,18 @@ export class WebGLGlassRenderer {
       throw new Error('WebGL not supported');
     }
 
+    this.contextLost = false;
+    this._onContextLost = (e) => {
+      e.preventDefault();
+      this.contextLost = true;
+    };
+    this._onContextRestored = () => {
+      this.contextLost = false;
+      this.hasSourceTex = false;
+    };
+    canvas.addEventListener('webglcontextlost', this._onContextLost, false);
+    canvas.addEventListener('webglcontextrestored', this._onContextRestored, false);
+
     const gl = this.gl;
     gl.clearColor(0, 0, 0, 0);
 
@@ -54,10 +67,9 @@ export class WebGLGlassRenderer {
     this.programUnfused = createProgram(gl, VS_SOURCE, FS_SOURCE_UNFUSED);
     this.programFused = createProgram(gl, VS_SOURCE, FS_SOURCE_FUSED);
     this.downsampleProgram = createProgram(gl, VS_SOURCE, DOWNSAMPLE_FS);
-    this.upsampleProgram = createProgram(gl, VS_SOURCE, UPSAMPLE_FS);
-
+    this.blurProgram = createProgram(gl, VS_SOURCE, SEPARABLE_BLUR_FS);
     this.aPosDown = gl.getAttribLocation(this.downsampleProgram, 'a_pos');
-    this.aPosUp = gl.getAttribLocation(this.upsampleProgram, 'a_pos');
+    this.aPosBlur = gl.getAttribLocation(this.blurProgram, 'a_pos');
 
     // Quad geometry (shared for all screen/FBO passes)
     this.quadBuffer = gl.createBuffer();
@@ -70,14 +82,14 @@ export class WebGLGlassRenderer {
 
     this._unfusedLocs = this._getMainLocations(this.programUnfused);
     this._fusedLocs = this._getMainLocations(this.programFused);
-
-    // Downsample Uniforms
     this.uDownsampleImage = gl.getUniformLocation(this.downsampleProgram, 'u_image');
     this.uDownsampleHalfPixel = gl.getUniformLocation(this.downsampleProgram, 'u_halfPixel');
-
-    // Upsample Uniforms
-    this.uUpsampleImage = gl.getUniformLocation(this.upsampleProgram, 'u_image');
-    this.uUpsampleHalfPixel = gl.getUniformLocation(this.upsampleProgram, 'u_halfPixel');
+    this.uBlurImage = gl.getUniformLocation(this.blurProgram, 'u_image');
+    this.uBlurDir = gl.getUniformLocation(this.blurProgram, 'u_dir');
+    this.uK0 = gl.getUniformLocation(this.blurProgram, 'u_k0');
+    this.uK1 = gl.getUniformLocation(this.blurProgram, 'u_k1');
+    this.uK2 = gl.getUniformLocation(this.blurProgram, 'u_k2');
+    this.uK3 = gl.getUniformLocation(this.blurProgram, 'u_k3');
 
     // Packed shape uniform arrays (24 elements max per cluster)
     this._rectsBuf = new Float32Array(MAX_CLUSTER_ELEMENTS * 4);
@@ -113,12 +125,9 @@ export class WebGLGlassRenderer {
       createLutTextureData()
     );
 
-    // Full-resolution Dual-Kawase Down/Up FBO pyramid (Full, W/2, W/4, W/8, W/16)
-    this.fboFull = null;
-    this.fboHalf = null;
-    this.fboQuarter = null;
-    this.fboEighth = null;
-    this.fboSixteenth = null;
+    // Separable 2-pass blur buffers at W/2 (scissor-bounded, table-driven kernels)
+    this.fboHalfA = null;
+    this.fboHalfB = null;
     this.w = 0;
     this.h = 0;
     this.lastFrosted = -1;
@@ -126,27 +135,11 @@ export class WebGLGlassRenderer {
   }
 
   _ensureBlurBuffers(w, h) {
-    const gl = this.gl;
-    const w2 = Math.max(16, Math.floor(w / 2));
-    const h2 = Math.max(16, Math.floor(h / 2));
-    const w4 = Math.max(8, Math.floor(w / 4));
-    const h4 = Math.max(8, Math.floor(h / 4));
-    const w8 = Math.max(4, Math.floor(w / 8));
-    const h8 = Math.max(4, Math.floor(h / 8));
-    const w16 = Math.max(2, Math.floor(w / 16));
-    const h16 = Math.max(2, Math.floor(h / 16));
-
-    if (this.fboFull && this.w === w && this.h === h) {
-      return;
-    }
+    if (this.fboHalfB && this.w === w && this.h === h) return;
     this._destroyBlurBuffers();
-
-    this.w = w; this.h = h;
-    this.w2 = w2; this.h2 = h2;
-    this.w4 = w4; this.h4 = h4;
-    this.w8 = w8; this.h8 = h8;
-    this.w16 = w16; this.h16 = h16;
-
+    const gl = this.gl;
+    this.w = w;
+    this.h = h;
     const createFbo = (width, height) => {
       const tex = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -155,39 +148,30 @@ export class WebGLGlassRenderer {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-
       const fbo = gl.createFramebuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
       return { tex, fbo, w: width, h: height };
     };
-
-    this.fboFull = createFbo(w, h);
-    this.fboHalf = createFbo(w2, h2);
-    this.fboQuarter = createFbo(w4, h4);
-    this.fboEighth = createFbo(w8, h8);
-    this.fboSixteenth = createFbo(w16, h16);
+    const hw = Math.max(16, Math.floor(w / 2));
+    const hh = Math.max(16, Math.floor(h / 2));
+    this.fboHalfA = createFbo(hw, hh);
+    this.fboHalfB = createFbo(hw, hh);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
   _destroyBlurBuffers() {
     const gl = this.gl;
     if (!gl) return;
-    const destroyFbo = (target) => {
-      if (!target) return;
-      if (target.fbo) gl.deleteFramebuffer(target.fbo);
-      if (target.tex) gl.deleteTexture(target.tex);
+    const destroyFbo = (t) => {
+      if (!t) return;
+      if (t.fbo) gl.deleteFramebuffer(t.fbo);
+      if (t.tex) gl.deleteTexture(t.tex);
     };
-    destroyFbo(this.fboFull);
-    destroyFbo(this.fboHalf);
-    destroyFbo(this.fboQuarter);
-    destroyFbo(this.fboEighth);
-    destroyFbo(this.fboSixteenth);
-    this.fboFull = null;
-    this.fboHalf = null;
-    this.fboQuarter = null;
-    this.fboEighth = null;
-    this.fboSixteenth = null;
+    destroyFbo(this.fboHalfA);
+    destroyFbo(this.fboHalfB);
+    this.fboHalfA = null;
+    this.fboHalfB = null;
     this.w = 0;
     this.h = 0;
     this.lastFrosted = -1;
@@ -219,7 +203,7 @@ export class WebGLGlassRenderer {
     };
   }
 
-  _drawCluster(locs, cluster, options, w, h, srcW, srcH, dpr, blurTex) {
+  _drawCluster(locs, cluster, options, w, h, dpr, blurTex) {
     const gl = this.gl;
     const cOpts = cluster.options;
     const rimPx = Math.max(1, ((cOpts && cOpts.rim) || options.rim || 16) * dpr);
@@ -252,7 +236,7 @@ export class WebGLGlassRenderer {
     gl.uniform1i(locs.uBlur, 2);
 
     gl.uniform2f(locs.uResolution, w, h);
-    gl.uniform2f(locs.uStageResolution, srcW, srcH);
+    gl.uniform2f(locs.uStageResolution, w, h);
     gl.uniform1f(locs.uDpr, dpr);
 
     gl.scissor(cluster.scissorX, cluster.scissorY, cluster.scissorW, cluster.scissorH);
@@ -323,6 +307,9 @@ export class WebGLGlassRenderer {
     sourceCanvasDirty = true
   }) {
     const gl = this.gl;
+    if (!gl || this.contextLost || (typeof gl.isContextLost === 'function' && gl.isContextLost())) {
+      return;
+    }
     const w = this.canvas.width;
     const h = this.canvas.height;
     if (w <= 0 || h <= 0) return;
@@ -370,137 +357,6 @@ export class WebGLGlassRenderer {
     const srcW = sourceCanvas ? sourceCanvas.width : w;
     const srcH = sourceCanvas ? sourceCanvas.height : h;
 
-    // 2. Full-Resolution Native Dual-Kawase Down/Up Pyramid (Recomputed only when frosted/stage changes!)
-    const needsBlurUpdate =
-      frosted > 0 &&
-      (sourceCanvasDirty ||
-        this.lastFrosted !== frosted ||
-        this.lastDpr !== dpr ||
-        !this.fboFull);
-
-    if (needsBlurUpdate) {
-      this._ensureBlurBuffers(srcW, srcH);
-      this.lastFrosted = frosted;
-      this.lastDpr = dpr;
-
-      // Progressive continuous blur spread matching native Canvas 2D / CSS blur progression (0–30px)
-      let offset = 1.0;
-      if (frosted <= 7) {
-        offset = 0.65 + (frosted / 7.0) * 0.95;
-      } else if (frosted <= 16) {
-        offset = 0.90 + ((frosted - 7.0) / 9.0) * 1.20;
-      } else {
-        offset = 1.10 + ((frosted - 16.0) / 14.0) * 1.60;
-      }
-
-      // Downsample 1: Full-res (sourceTex) -> fboHalf (W/2)
-      gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboHalf.fbo);
-      gl.viewport(0, 0, this.fboHalf.w, this.fboHalf.h);
-      gl.useProgram(this.downsampleProgram);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, this.sourceTex);
-      gl.uniform1i(this.uDownsampleImage, 0);
-      gl.uniform2f(this.uDownsampleHalfPixel, 0.5 / srcW, 0.5 / srcH);
-      this._drawQuad(this.aPosDown);
-
-      // Downsample 2: fboHalf (W/2) -> fboQuarter (W/4)
-      gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboQuarter.fbo);
-      gl.viewport(0, 0, this.fboQuarter.w, this.fboQuarter.h);
-      gl.bindTexture(gl.TEXTURE_2D, this.fboHalf.tex);
-      gl.uniform2f(this.uDownsampleHalfPixel, 0.5 / this.fboHalf.w, 0.5 / this.fboHalf.h);
-      this._drawQuad(this.aPosDown);
-
-      if (frosted <= 8) {
-        // Light frosted blur: W/4 -> W/2 -> Full (W)
-        gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboHalf.fbo);
-        gl.viewport(0, 0, this.fboHalf.w, this.fboHalf.h);
-        gl.useProgram(this.upsampleProgram);
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, this.fboQuarter.tex);
-        gl.uniform1i(this.uUpsampleImage, 0);
-        gl.uniform2f(this.uUpsampleHalfPixel, offset / this.fboQuarter.w, offset / this.fboQuarter.h);
-        this._drawQuad(this.aPosUp);
-
-        gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboFull.fbo);
-        gl.viewport(0, 0, this.fboFull.w, this.fboFull.h);
-        gl.bindTexture(gl.TEXTURE_2D, this.fboHalf.tex);
-        gl.uniform2f(this.uUpsampleHalfPixel, offset / this.fboHalf.w, offset / this.fboHalf.h);
-        this._drawQuad(this.aPosUp);
-      } else if (frosted <= 17) {
-        // Medium frosted blur: W/4 -> W/8 -> W/4 -> W/2 -> Full (W)
-        gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboEighth.fbo);
-        gl.viewport(0, 0, this.fboEighth.w, this.fboEighth.h);
-        gl.bindTexture(gl.TEXTURE_2D, this.fboQuarter.tex);
-        gl.uniform2f(this.uDownsampleHalfPixel, 0.5 / this.fboQuarter.w, 0.5 / this.fboQuarter.h);
-        this._drawQuad(this.aPosDown);
-
-        gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboQuarter.fbo);
-        gl.viewport(0, 0, this.fboQuarter.w, this.fboQuarter.h);
-        gl.useProgram(this.upsampleProgram);
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, this.fboEighth.tex);
-        gl.uniform1i(this.uUpsampleImage, 0);
-        gl.uniform2f(this.uUpsampleHalfPixel, offset / this.fboEighth.w, offset / this.fboEighth.h);
-        this._drawQuad(this.aPosUp);
-
-        gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboHalf.fbo);
-        gl.viewport(0, 0, this.fboHalf.w, this.fboHalf.h);
-        gl.bindTexture(gl.TEXTURE_2D, this.fboQuarter.tex);
-        gl.uniform2f(this.uUpsampleHalfPixel, offset / this.fboQuarter.w, offset / this.fboQuarter.h);
-        this._drawQuad(this.aPosUp);
-
-        gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboFull.fbo);
-        gl.viewport(0, 0, this.fboFull.w, this.fboFull.h);
-        gl.bindTexture(gl.TEXTURE_2D, this.fboHalf.tex);
-        gl.uniform2f(this.uUpsampleHalfPixel, offset / this.fboHalf.w, offset / this.fboHalf.h);
-        this._drawQuad(this.aPosUp);
-      } else {
-        // Deep heavy frosted blur: W/4 -> W/8 -> W/16 -> W/8 -> W/4 -> W/2 -> Full (W)
-        gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboEighth.fbo);
-        gl.viewport(0, 0, this.fboEighth.w, this.fboEighth.h);
-        gl.bindTexture(gl.TEXTURE_2D, this.fboQuarter.tex);
-        gl.uniform2f(this.uDownsampleHalfPixel, 0.5 / this.fboQuarter.w, 0.5 / this.fboQuarter.h);
-        this._drawQuad(this.aPosDown);
-
-        gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboSixteenth.fbo);
-        gl.viewport(0, 0, this.fboSixteenth.w, this.fboSixteenth.h);
-        gl.bindTexture(gl.TEXTURE_2D, this.fboEighth.tex);
-        gl.uniform2f(this.uDownsampleHalfPixel, 0.5 / this.fboEighth.w, 0.5 / this.fboEighth.h);
-        this._drawQuad(this.aPosDown);
-
-        gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboEighth.fbo);
-        gl.viewport(0, 0, this.fboEighth.w, this.fboEighth.h);
-        gl.useProgram(this.upsampleProgram);
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, this.fboSixteenth.tex);
-        gl.uniform1i(this.uUpsampleImage, 0);
-        gl.uniform2f(this.uUpsampleHalfPixel, (offset * 1.3) / this.fboSixteenth.w, (offset * 1.3) / this.fboSixteenth.h);
-        this._drawQuad(this.aPosUp);
-
-        gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboQuarter.fbo);
-        gl.viewport(0, 0, this.fboQuarter.w, this.fboQuarter.h);
-        gl.bindTexture(gl.TEXTURE_2D, this.fboEighth.tex);
-        gl.uniform2f(this.uUpsampleHalfPixel, (offset * 1.15) / this.fboEighth.w, (offset * 1.15) / this.fboEighth.h);
-        this._drawQuad(this.aPosUp);
-
-        gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboHalf.fbo);
-        gl.viewport(0, 0, this.fboHalf.w, this.fboHalf.h);
-        gl.bindTexture(gl.TEXTURE_2D, this.fboQuarter.tex);
-        gl.uniform2f(this.uUpsampleHalfPixel, offset / this.fboQuarter.w, offset / this.fboQuarter.h);
-        this._drawQuad(this.aPosUp);
-
-        gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboFull.fbo);
-        gl.viewport(0, 0, this.fboFull.w, this.fboFull.h);
-        gl.bindTexture(gl.TEXTURE_2D, this.fboHalf.tex);
-        gl.uniform2f(this.uUpsampleHalfPixel, offset / this.fboHalf.w, offset / this.fboHalf.h);
-        this._drawQuad(this.aPosUp);
-      }
-    }
-
-    // 3. Main Scene Render Pass (specialized unfused/fused pipelines)
-    const blurTex = frosted > 0 && this.fboFull ? this.fboFull.tex : this.sourceTex;
-
-    // Determine clusters to render
     const clusterList =
       clusters && clusters.length > 0
         ? clusters
@@ -522,10 +378,92 @@ export class WebGLGlassRenderer {
 
     if (clusterList.length === 0) return;
 
+    // 2. Scissor-bounded Table-Driven Separable Blur at W/2 (H + V, zero full-screen passes)
+    if (frosted > 0) {
+      this._ensureBlurBuffers(w, h);
+      const hw = this.fboHalfA.w;
+      const hh = this.fboHalfA.h;
+      let minSx = hw, minSy = hh, maxSx = 0, maxSy = 0;
+      const padH = Math.ceil(20 * dpr);
+      for (let i = 0; i < clusterList.length; i++) {
+        const c = clusterList[i];
+        if (c.scissorW <= 0 || c.scissorH <= 0) continue;
+        const x0 = Math.max(0, Math.floor(c.scissorX * 0.5) - padH);
+        const y0 = Math.max(0, hh - Math.ceil((c.scissorY + c.scissorH) * 0.5) - padH);
+        const x1 = Math.min(hw, Math.ceil((c.scissorX + c.scissorW) * 0.5) + padH);
+        const y1 = Math.min(hh, hh - Math.floor(c.scissorY * 0.5) + padH);
+        if (x0 < minSx) minSx = x0;
+        if (y0 < minSy) minSy = y0;
+        if (x1 > maxSx) maxSx = x1;
+        if (y1 > maxSy) maxSy = y1;
+      }
+
+      const sw = maxSx - minSx;
+      const sh = maxSy - minSy;
+      const blurNeeded =
+        sw > 0 &&
+        sh > 0 &&
+        (sourceCanvasDirty ||
+          this.lastFrosted !== frosted ||
+          this.lastDpr !== dpr ||
+          this._blurSx !== minSx ||
+          this._blurSy !== minSy ||
+          this._blurSw !== sw ||
+          this._blurSh !== sh);
+
+      if (blurNeeded) {
+        this.lastFrosted = frosted;
+        this.lastDpr = dpr;
+        this._blurSx = minSx;
+        this._blurSy = minSy;
+        this._blurSw = sw;
+        this._blurSh = sh;
+        const kernel = frosted <= 8 ? _B0 : frosted <= 17 ? _B1 : _B2;
+
+        gl.enable(gl.SCISSOR_TEST);
+        gl.scissor(minSx, minSy, sw, sh);
+
+        // Pass 1: Downsample Full -> W/2 (fboHalfB)
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboHalfB.fbo);
+        gl.viewport(0, 0, hw, hh);
+        gl.useProgram(this.downsampleProgram);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, this.sourceTex);
+        gl.uniform1i(this.uDownsampleImage, 0);
+        gl.uniform2f(this.uDownsampleHalfPixel, 0.5 / srcW, 0.5 / srcH);
+        this._drawQuad(this.aPosDown);
+
+        // Pass 2: Horizontal separable blur (fboHalfB -> fboHalfA)
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboHalfA.fbo);
+        gl.useProgram(this.blurProgram);
+        gl.bindTexture(gl.TEXTURE_2D, this.fboHalfB.tex);
+        gl.uniform1i(this.uBlurImage, 0);
+        gl.uniform2f(this.uBlurDir, 1.0 / hw, 0.0);
+        gl.uniform4f(this.uK0, kernel[0], kernel[1], kernel[2], kernel[3]);
+        gl.uniform4f(this.uK1, kernel[4], kernel[5], kernel[6], kernel[7]);
+        gl.uniform4f(this.uK2, kernel[8], kernel[9], kernel[10], kernel[11]);
+        gl.uniform4f(this.uK3, kernel[12], kernel[13], kernel[14], kernel[15]);
+        this._drawQuad(this.aPosBlur);
+
+        // Pass 3: Vertical separable blur (fboHalfA -> fboHalfB)
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboHalfB.fbo);
+        gl.bindTexture(gl.TEXTURE_2D, this.fboHalfA.tex);
+        gl.uniform2f(this.uBlurDir, 0.0, 1.0 / hh);
+        this._drawQuad(this.aPosBlur);
+
+        gl.disable(gl.SCISSOR_TEST);
+      }
+    }
+
+    // 3. Main Scene Render Pass (specialized unfused/fused pipelines)
+    const blurTex = frosted > 0 && this.fboHalfB ? this.fboHalfB.tex : this.sourceTex;
+
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, w, h);
     gl.disable(gl.SCISSOR_TEST);
     gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.enable(gl.SCISSOR_TEST);
 
     for (let cIdx = 0; cIdx < clusterList.length; cIdx++) {
@@ -541,13 +479,18 @@ export class WebGLGlassRenderer {
       const count = Math.min(MAX_CLUSTER_ELEMENTS, (cluster.elements || []).length);
       const useFused = cluster.hasFused && count > 1 && fusionDistance * dpr > 0.001;
       const locs = useFused ? this._fusedLocs : this._unfusedLocs;
-      this._drawCluster(locs, cluster, options, w, h, srcW, srcH, dpr, blurTex);
+      this._drawCluster(locs, cluster, options, w, h, dpr, blurTex);
     }
 
     gl.disable(gl.SCISSOR_TEST);
+    gl.disable(gl.BLEND);
   }
 
   destroy() {
+    if (this.canvas) {
+      if (this._onContextLost) this.canvas.removeEventListener('webglcontextlost', this._onContextLost);
+      if (this._onContextRestored) this.canvas.removeEventListener('webglcontextrestored', this._onContextRestored);
+    }
     if (!this.gl) return;
     const gl = this.gl;
     this._destroyBlurBuffers();
@@ -557,7 +500,7 @@ export class WebGLGlassRenderer {
     if (this.programUnfused) gl.deleteProgram(this.programUnfused);
     if (this.programFused) gl.deleteProgram(this.programFused);
     if (this.downsampleProgram) gl.deleteProgram(this.downsampleProgram);
-    if (this.upsampleProgram) gl.deleteProgram(this.upsampleProgram);
+    if (this.blurProgram) gl.deleteProgram(this.blurProgram);
     this.gl = null;
   }
 }

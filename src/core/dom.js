@@ -103,6 +103,9 @@ export function getDevicePixelRatio(customDpr = 0) {
   if (typeof window === 'undefined') return 1;
 
   const sysDpr = window.devicePixelRatio || 1;
+  if (isMobileDevice()) {
+    return Math.min(sysDpr, 1.35);
+  }
   return Math.min(sysDpr, 2.0);
 }
 

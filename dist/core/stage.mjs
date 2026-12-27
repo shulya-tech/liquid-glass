@@ -8,7 +8,8 @@ import { DEFAULT_FUSION_DISTANCE } from './options.mjs';
 import {
   getDevicePixelRatio,
   hasLiveBackgroundCanvas,
-  getRectDistance
+  getRectDistance,
+  isMobileDevice
 } from './dom.mjs';
 import { renderDomSurfacesToCache, renderGlassSubtreesToCanvas } from './dom-cache.mjs';
 import { renderIsolatedController } from '../canvas2d/isolated.mjs';
@@ -105,6 +106,7 @@ export function setUseWebGL() {
 
 let offscreenParentLayer = null;
 const parentProxies = new Map();
+const activeScrollContainers = new Map();
 
 function ensureOffscreenParentLayer(bufW, bufH) {
   if (typeof document === 'undefined') return null;
@@ -114,7 +116,7 @@ function ensureOffscreenParentLayer(bufW, bufH) {
     canvas.height = bufH;
     let renderer = null;
     try {
-      renderer = new WebGLGlassRenderer(canvas);
+      renderer = new WebGLGlassRenderer(canvas, { preserveDrawingBuffer: true });
     } catch {
       return null;
     }
@@ -170,12 +172,17 @@ function ensureParentProxy(clusterCtrls, boxLeft, boxTop, boxRight, boxBottom, d
       visibility: visible;
       z-index: ${zRule};
     `;
-    parent.insertBefore(canvas, earliestEl);
+    const anchorTarget = parent.firstChild || earliestEl;
+    parent.insertBefore(canvas, anchorTarget);
     const ctx = canvas.getContext('2d', { alpha: true });
     proxy = { canvas, ctx, parent };
     parentProxies.set(firstCtrl, proxy);
-  } else if ((earliestEl.compareDocumentPosition(proxy.canvas) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0) {
-    parent.insertBefore(proxy.canvas, earliestEl);
+  } else if (
+    parent.firstChild &&
+    proxy.canvas !== parent.firstChild &&
+    (earliestEl.compareDocumentPosition(proxy.canvas) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+  ) {
+    parent.insertBefore(proxy.canvas, parent.firstChild);
   }
 
   const pr = parent.getBoundingClientRect();
@@ -320,6 +327,17 @@ function ensureZLayer(zIndex, bufW, bufH) {
 
 let cachedUserBgCanvas = null;
 
+function isFullViewportCanvas(c, vw, vh) {
+  if (!c || !c.isConnected || c.width <= 0 || c.height <= 0) return false;
+  const cr = c.getBoundingClientRect();
+  return (
+    Math.abs(cr.left) < 1 &&
+    Math.abs(cr.top) < 1 &&
+    Math.abs(cr.width - vw) < 2 &&
+    Math.abs(cr.height - vh) < 2
+  );
+}
+
 function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0, clusterBoxes = null) {
   if (!ensureStageBuffers(customDpr)) return;
   const dpr = getDevicePixelRatio(customDpr);
@@ -376,9 +394,7 @@ function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0, clust
   if (
     !domCacheHasContent &&
     !domBelowHasContent &&
-    cachedUserBgCanvas &&
-    cachedUserBgCanvas.width === bw &&
-    cachedUserBgCanvas.height === bh
+    isFullViewportCanvas(cachedUserBgCanvas, vw, vh)
   ) {
     return cachedUserBgCanvas;
   }
@@ -747,7 +763,15 @@ function renderAllActiveLenses() {
       hasFused: group.length > 1,
       _ctrls: group.map((g) => g.ctrl),
       _anchorCtrl: primaryCtrl,
-      _useParentProxy: Boolean(primaryCtrl._scrollContainer),
+      _anchorLeft: group[group.length - 1].rect.left,
+      _anchorTop: group[group.length - 1].rect.top,
+      _useParentProxy: Boolean(
+        primaryCtrl._scrollContainer ||
+        (primaryCtrl.element &&
+          primaryCtrl.element.parentElement &&
+          primaryCtrl.element.parentElement !== document.body &&
+          primaryCtrl.element.parentElement !== document.documentElement)
+      ),
       _boxLeft: boxLeft,
       _boxTop: boxTop,
       _boxRight: boxRight,
@@ -763,6 +787,26 @@ function renderAllActiveLenses() {
       scissorW,
       scissorH
     });
+  }
+
+  // If any cluster moved outside previously captured bounds, force stage recapture
+  if (!stageDirty || !domCacheDirty) {
+    for (let i = 0; i < nextClusterBoxes.length; i++) {
+      const nb = nextClusterBoxes[i];
+      let covered = false;
+      for (let j = 0; j < activeClusterBoxes.length; j++) {
+        const ob = activeClusterBoxes[j];
+        if (nb.left >= ob.left && nb.right <= ob.right && nb.top >= ob.top && nb.bottom <= ob.bottom) {
+          covered = true;
+          break;
+        }
+      }
+      if (!covered) {
+        domCacheDirty = true;
+        stageDirty = true;
+        break;
+      }
+    }
   }
 
   activeClusterBoxes = nextClusterBoxes;
@@ -784,10 +828,7 @@ function renderAllActiveLenses() {
   } else if (
     !domCacheHasContent &&
     !domBelowHasContent &&
-    cachedUserBgCanvas &&
-    cachedUserBgCanvas.isConnected &&
-    cachedUserBgCanvas.width === bufW &&
-    cachedUserBgCanvas.height === bufH
+    isFullViewportCanvas(cachedUserBgCanvas, vw, vh)
   ) {
     activeSourceCanvas = cachedUserBgCanvas;
   }
@@ -908,6 +949,14 @@ function renderAllActiveLenses() {
         if (layer.canvas.style.visibility !== 'visible') {
           layer.canvas.style.visibility = 'visible';
         }
+        if (layer.canvas.style.transform) {
+          layer.canvas.style.transform = '';
+        }
+        layer._anchors = fixedClusters.map((c) => ({
+          ctrl: c._anchorCtrl,
+          left: c._anchorLeft,
+          top: c._anchorTop
+        }));
         const primaryOpts = fixedClusters[0].options;
         layer.renderer.render({
           sourceCanvas: layerSourceCanvas,
@@ -997,6 +1046,10 @@ function renderAllActiveLenses() {
   }
 
   if (webglFallbackNeeded) {
+    if (stageCtx && activeSourceCanvas && activeSourceCanvas !== stageCanvas) {
+      stageCtx.clearRect(0, 0, bufW, bufH);
+      stageCtx.drawImage(activeSourceCanvas, 0, 0, bufW, bufH);
+    }
     for (let i = 0; i < isolated.length; i++) {
       const { ctrl, rect } = isolated[i];
       if (ctrl._ensureFallbackCanvas()) {
@@ -1074,22 +1127,42 @@ export function attachGlobalStageListeners() {
     window.addEventListener('load', onFullLoad, { once: true });
   }
 
+  const mobile = isMobileDevice();
   let scrollRestTimer = null;
   let scrollMicrotaskQueued = false;
-  const onScroll = () => {
-    for (const ctrl of controllerRegistry) ctrl.invalidateRect();
-    domCacheDirty = true;
-    stageDirty = true;
-    if (!scrollMicrotaskQueued) {
-      scrollMicrotaskQueued = true;
-      queueMicrotask(() => {
-        scrollMicrotaskQueued = false;
-        redrawStageNow(true);
-      });
+  let lastMobileCacheAt = 0;
+  const onScroll = (e) => {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const target = e && e.target;
+    if (
+      target &&
+      target !== document &&
+      target !== window &&
+      target !== document.documentElement &&
+      target.nodeType === 1
+    ) {
+      activeScrollContainers.set(target, now + 180);
     }
+
+    for (const ctrl of controllerRegistry) ctrl.invalidateRect();
+
+    if (mobile) {
+      if (now - lastMobileCacheAt >= 100) {
+        lastMobileCacheAt = now;
+        domCacheDirty = true;
+      }
+    } else {
+      domCacheDirty = true;
+    }
+    stageDirty = true;
+    scheduleStageRedraw(true);
 
     if (scrollRestTimer) clearTimeout(scrollRestTimer);
     scrollRestTimer = setTimeout(() => {
+      const restNow = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      for (const [el, until] of activeScrollContainers.entries()) {
+        if (until <= restNow) activeScrollContainers.delete(el);
+      }
       for (const ctrl of controllerRegistry) ctrl.invalidateRect();
       domCacheDirty = true;
       stageDirty = true;
