@@ -191,10 +191,14 @@ function ensureParentProxy(clusterCtrls, boxLeft, boxTop, boxRight, boxBottom, d
     canvas.width = pw;
     canvas.height = ph;
   }
-  canvas.style.left = `${localLeft}px`;
-  canvas.style.top = `${localTop}px`;
-  canvas.style.width = `${cssW}px`;
-  canvas.style.height = `${cssH}px`;
+  const sLeft = `${localLeft}px`;
+  const sTop = `${localTop}px`;
+  const sW = `${cssW}px`;
+  const sH = `${cssH}px`;
+  if (proxy._sLeft !== sLeft) { canvas.style.left = sLeft; proxy._sLeft = sLeft; }
+  if (proxy._sTop !== sTop) { canvas.style.top = sTop; proxy._sTop = sTop; }
+  if (proxy._sW !== sW) { canvas.style.width = sW; proxy._sW = sW; }
+  if (proxy._sH !== sH) { canvas.style.height = sH; proxy._sH = sH; }
   if (canvas.style.visibility !== 'visible') {
     canvas.style.visibility = 'visible';
   }
@@ -699,13 +703,7 @@ function renderAllActiveLenses() {
       hasFused: group.length > 1,
       _ctrls: group.map((g) => g.ctrl),
       _anchorCtrl: primaryCtrl,
-      _useParentProxy: Boolean(
-        primaryCtrl._scrollContainer ||
-        (primaryCtrl.element &&
-          primaryCtrl.element.parentElement &&
-          primaryCtrl.element.parentElement !== document.body &&
-          primaryCtrl.element.parentElement !== document.documentElement)
-      ),
+      _useParentProxy: Boolean(primaryCtrl._scrollContainer),
       _boxLeft: boxLeft,
       _boxTop: boxTop,
       _boxRight: boxRight,
