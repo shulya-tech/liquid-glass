@@ -29,7 +29,6 @@ export class WebGLGlassRenderer {
       preserveDrawingBuffer: false,
       premultipliedAlpha: true,
       powerPreference: 'high-performance',
-      desynchronized: true,
       ...contextOptions
     };
 
@@ -39,10 +38,6 @@ export class WebGLGlassRenderer {
       canvas.getContext('experimental-webgl', opts);
 
     this.gl = tryContext(glOpts);
-    if (!this.gl && glOpts.desynchronized) {
-      const { desynchronized: _, ...fallbackOpts } = glOpts;
-      this.gl = tryContext(fallbackOpts);
-    }
 
     if (!this.gl) {
       throw new Error('WebGL not supported');
