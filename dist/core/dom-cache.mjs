@@ -578,7 +578,7 @@ export function paintDomSurfaces(
       c.beginPath();
       for (let b = 0; b < clusterBoxes.length; b++) {
         const box = clusterBoxes[b];
-        c.rect(box.left, box.top - originY, box.right - box.left, box.bottom - box.top);
+        c.rect(box.left, box.top, box.right - box.left, box.bottom - box.top);
       }
       c.clip();
     }
@@ -922,7 +922,8 @@ export function renderDomSurfacesToCache(
   scanMaxY = 0,
   clusterBoxes = null,
   domBelowCtx = null,
-  bgCanvas = null
+  bgCanvas = null,
+  originY = 0
 ) {
   if (!domCacheCanvas || !domCacheCtx) return { belowCount: 0, aboveCount: 0 };
   const effMaxY = scanMaxY > 0 ? scanMaxY : vh + 40;
@@ -934,7 +935,7 @@ export function renderDomSurfacesToCache(
     bh,
     scanMinY,
     effMaxY,
-    0,
+    originY,
     clusterBoxes,
     controllerRegistry,
     domBelowCtx,

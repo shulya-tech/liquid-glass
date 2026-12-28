@@ -367,7 +367,28 @@ const WebGLGlassRenderer = exports.WebGLGlassRenderer = class WebGLGlassRenderer
     const h = this.canvas.height;
     if (w <= 0 || h <= 0) return;
 
-    // 1. Upload background source canvas directly to GPU texture (zero-copy Metal direct stream)
+    const clusterList =
+      clusters && clusters.length > 0
+        ? clusters
+        : elements.length > 0
+        ? [
+            {
+              elements,
+              hasFused: elements.some((e) => e.fused),
+              options,
+              areaOriginX: 0,
+              areaOriginY: 0,
+              scissorX: 0,
+              scissorY: 0,
+              scissorW: w,
+              scissorH: h
+            }
+          ]
+        : [];
+
+    if (clusterList.length === 0) return;
+
+    // 1. Upload background source canvas directly to GPU texture (fast GPU-to-GPU CopyTexture)
     if (sourceCanvas && (sourceCanvasDirty || !this.hasSourceTex)) {
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
@@ -409,27 +430,6 @@ const WebGLGlassRenderer = exports.WebGLGlassRenderer = class WebGLGlassRenderer
     const frosted = options.frosted || 0;
     const srcW = sourceCanvas ? sourceCanvas.width : w;
     const srcH = sourceCanvas ? sourceCanvas.height : h;
-
-    const clusterList =
-      clusters && clusters.length > 0
-        ? clusters
-        : elements.length > 0
-        ? [
-            {
-              elements,
-              hasFused: elements.some((e) => e.fused),
-              options,
-              areaOriginX: 0,
-              areaOriginY: 0,
-              scissorX: 0,
-              scissorY: 0,
-              scissorW: w,
-              scissorH: h
-            }
-          ]
-        : [];
-
-    if (clusterList.length === 0) return;
 
     // 2. Scissor-bounded Table-Driven Separable Blur at W/2 (H + V, zero full-screen passes)
     if (frosted > 0) {

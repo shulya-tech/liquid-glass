@@ -26,9 +26,12 @@ let domBelowCanvas = null;
 let domBelowCtx = null;
 let layeredStageCanvas = null;
 let layeredStageCtx = null;
+const DOM_PAD_Y = 200;
 let domCacheDirty = true;
 let domCacheHasContent = false;
 let domBelowHasContent = false;
+let domCacheScrollY = 0;
+let lastScrollEventTime = 0;
 
 // Per-z-index WebGL canvas layers: Map<number, { canvas: HTMLCanvasElement, renderer: WebGLGlassRenderer }>
 const zLayers = new Map();
@@ -72,6 +75,7 @@ function ensureStageBuffers(customDpr = 0, frosted = 0) {
   const vh = window.innerHeight || (docEl ? docEl.clientHeight : 768);
   const bufW = Math.max(1, Math.round(vw * dpr));
   const bufH = Math.max(1, Math.round(vh * dpr));
+  const cacheH = Math.max(1, Math.round((vh + DOM_PAD_Y * 2) * dpr));
 
   if (!stageCanvas) {
     stageCanvas = document.createElement('canvas');
@@ -85,17 +89,17 @@ function ensureStageBuffers(customDpr = 0, frosted = 0) {
   if (stageCanvas.width !== bufW || stageCanvas.height !== bufH) {
     stageCanvas.width = bufW;
     stageCanvas.height = bufH;
-    if (domCacheCanvas) {
-      domCacheCanvas.width = bufW;
-      domCacheCanvas.height = bufH;
-      domCacheDirty = true;
-    }
-    if (domBelowCanvas) {
-      domBelowCanvas.width = bufW;
-      domBelowCanvas.height = bufH;
-      domCacheDirty = true;
-    }
     stageDirty = true;
+  }
+  if (domCacheCanvas && (domCacheCanvas.width !== bufW || domCacheCanvas.height !== cacheH)) {
+    domCacheCanvas.width = bufW;
+    domCacheCanvas.height = cacheH;
+    domCacheDirty = true;
+  }
+  if (domBelowCanvas && (domBelowCanvas.width !== bufW || domBelowCanvas.height !== cacheH)) {
+    domBelowCanvas.width = bufW;
+    domBelowCanvas.height = cacheH;
+    domCacheDirty = true;
   }
 
   return true;
@@ -467,7 +471,22 @@ function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0, clust
     }
   }
 
+  const curScrollY = typeof window !== 'undefined' ? (window.scrollY || window.pageYOffset || 0) : 0;
+  if (!domCacheDirty && domCacheCanvas && Math.abs(curScrollY - domCacheScrollY) > DOM_PAD_Y - 40) {
+    domCacheDirty = true;
+  }
+
   if (domCacheDirty || !domCacheCanvas) {
+    const ch = domCacheCanvas ? domCacheCanvas.height : bh;
+    const paddedClusterBoxes =
+      clusterBoxes && clusterBoxes.length > 0
+        ? clusterBoxes.map((b) => ({
+            left: b.left,
+            top: b.top - DOM_PAD_Y,
+            right: b.right,
+            bottom: b.bottom + DOM_PAD_Y,
+          }))
+        : null;
     const counts = renderDomSurfacesToCache(
       domCacheCanvas,
       domCacheCtx,
@@ -476,15 +495,17 @@ function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0, clust
       vw,
       vh,
       bw,
-      bh,
-      scanMinY,
-      effMaxY,
-      clusterBoxes,
+      ch,
+      -DOM_PAD_Y,
+      vh + DOM_PAD_Y,
+      paddedClusterBoxes,
       domBelowCtx,
-      cachedUserBgCanvas
+      cachedUserBgCanvas,
+      -DOM_PAD_Y
     );
     domBelowHasContent = counts.belowCount > 0;
     domCacheHasContent = counts.aboveCount > 0;
+    domCacheScrollY = curScrollY;
     domCacheDirty = false;
   }
 
@@ -505,8 +526,9 @@ function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0, clust
     stageCtx.fillRect(0, 0, bw, bh);
   }
 
+  const domDyPx = Math.round((domCacheScrollY - curScrollY - DOM_PAD_Y) * dpr);
   if (domBelowHasContent && domBelowCanvas) {
-    stageCtx.drawImage(domBelowCanvas, 0, 0);
+    stageCtx.drawImage(domBelowCanvas, 0, domDyPx);
   }
 
   if (cachedUserBgCanvas && cachedUserBgCanvas.width > 0 && cachedUserBgCanvas.height > 0) {
@@ -527,7 +549,7 @@ function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0, clust
   }
 
   if (domCacheHasContent && domCacheCanvas) {
-    stageCtx.drawImage(domCacheCanvas, 0, 0);
+    stageCtx.drawImage(domCacheCanvas, 0, domDyPx);
   }
   return stageCanvas;
 }
@@ -611,17 +633,20 @@ function renderAllActiveLenses() {
   const curScrollX = window.scrollX || 0;
   const curScrollY = window.scrollY || 0;
   if (curScrollX !== lastRenderScrollX || curScrollY !== lastRenderScrollY) {
+    if (curScrollX !== lastRenderScrollX) domCacheDirty = true;
     lastRenderScrollX = curScrollX;
     lastRenderScrollY = curScrollY;
     for (const ctrl of controllerRegistry) ctrl.invalidateRect();
-    domCacheDirty = true;
     stageDirty = true;
   }
 
   const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const isScrolling = now - lastScrollEventTime < 150;
   const inAnimWindow = activeTransitionCount > 0 || now < animationWindowUntil;
   if (inAnimWindow) {
-    domCacheDirty = true;
+    if (!isScrolling) {
+      domCacheDirty = true;
+    }
     stageDirty = true;
   }
 
@@ -971,7 +996,6 @@ function renderAllActiveLenses() {
         }
       }
       if (!covered) {
-        domCacheDirty = true;
         stageDirty = true;
         break;
       }
@@ -1285,7 +1309,9 @@ function isNearActiveCluster(target) {
 function triggerAnimationWindow(durationMs = 400) {
   const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
   animationWindowUntil = Math.max(animationWindowUntil, now + durationMs);
-  domCacheDirty = true;
+  if (now - lastScrollEventTime >= 150) {
+    domCacheDirty = true;
+  }
   stageDirty = true;
   scheduleStageRedraw(true);
 }
@@ -1312,31 +1338,41 @@ export function attachGlobalStageListeners() {
   let scrollRestTimer = null;
   const onScroll = (e) => {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    lastScrollEventTime = now;
     const target = e && e.target;
-    if (
-      target &&
-      target !== document &&
-      target !== window &&
-      target !== document.documentElement &&
-      target.nodeType === 1
-    ) {
+    const isWindowScroll =
+      !target ||
+      target === document ||
+      target === window ||
+      target === document.documentElement;
+
+    if (!isWindowScroll && target.nodeType === 1) {
       activeScrollContainers.set(target, now + 180);
+      domCacheDirty = true;
+    } else {
+      const curX = window.scrollX || 0;
+      const curY = window.scrollY || 0;
+      if (curX === lastRenderScrollX && curY === lastRenderScrollY) {
+        return;
+      }
+      if (Math.abs(curY - domCacheScrollY) > DOM_PAD_Y - 40) {
+        domCacheDirty = true;
+      }
     }
 
     for (const ctrl of controllerRegistry) ctrl.invalidateRect();
-
-    domCacheDirty = true;
     stageDirty = true;
     scheduleStageRedraw(true);
 
     if (scrollRestTimer) clearTimeout(scrollRestTimer);
     scrollRestTimer = setTimeout(() => {
       const restNow = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const hadInner = activeScrollContainers.size > 0;
       for (const [el, until] of activeScrollContainers.entries()) {
         if (until <= restNow) activeScrollContainers.delete(el);
       }
       for (const ctrl of controllerRegistry) ctrl.invalidateRect();
-      domCacheDirty = true;
+      if (hadInner) domCacheDirty = true;
       stageDirty = true;
       scheduleStageRedraw(true);
     }, 120);
@@ -1375,7 +1411,6 @@ export function attachGlobalStageListeners() {
     }
   };
 
-  document.addEventListener('transitionrun', onAnimStart, { passive: true });
   document.addEventListener('transitionstart', onAnimStart, { passive: true });
   document.addEventListener('transitionend', onAnimEnd, { passive: true });
   document.addEventListener('transitioncancel', onAnimEnd, { passive: true });
