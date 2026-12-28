@@ -55,44 +55,6 @@ uniform vec4 u_rects[MAX_ELEMENTS];
 uniform vec4 u_params[MAX_ELEMENTS]; // x: rad, y: isCircle, z: fused
 uniform vec4 u_tints[MAX_ELEMENTS];`;
 
-  const mapSceneBody = fused
-    ? `float mapSceneDist(vec2 p) {
-  int count = int(u_count + 0.5);
-  if (count <= 0) return 9999.0;
-  float dMin = evalElementDist(p, u_rects[0], u_params[0].x);
-  if (u_hasFusedElements < 0.5 || count == 1 || u_fusionSpan <= 0.001) {
-    for (int i = 1; i < MAX_ELEMENTS; i++) {
-      if (i >= count) break;
-      dMin = min(dMin, evalElementDist(p, u_rects[i], u_params[i].x));
-    }
-    return dMin;
-  }
-
-  float h = max(u_fusionSpan * 0.36, 0.001);
-  float sumW = 1.0;
-  for (int i = 1; i < MAX_ELEMENTS; i++) {
-    if (i >= count) break;
-    float d = evalElementDist(p, u_rects[i], u_params[i].x);
-    if (d < dMin) {
-      sumW = sumW * exp(-clamp((dMin - d) / h, 0.0, 24.0)) + 1.0;
-      dMin = d;
-    } else {
-      sumW += exp(-clamp((d - dMin) / h, 0.0, 24.0));
-    }
-  }
-  return dMin - h * log(max(sumW, 1e-6));
-}`
-    : `float mapSceneDist(vec2 p) {
-  int count = int(u_count + 0.5);
-  if (count <= 0) return 9999.0;
-  float dMin = evalElementDist(p, u_rects[0], u_params[0].x);
-  for (int i = 1; i < MAX_ELEMENTS; i++) {
-    if (i >= count) break;
-    dMin = min(dMin, evalElementDist(p, u_rects[i], u_params[i].x));
-  }
-  return dMin;
-}`;
-
   const evalSceneBody = fused
     ? `  if (u_hasFusedElements < 0.5 || count == 1 || u_fusionSpan <= 0.001) {
     for (int i = 1; i < MAX_ELEMENTS; i++) {
@@ -105,31 +67,15 @@ uniform vec4 u_tints[MAX_ELEMENTS];`;
       }
     }
   } else {
-    float h = max(u_fusionSpan * 0.36, 0.001);
-    float dMin = first.x;
-    float sumW = 1.0;
-    vec2 sumGrad = first.yz;
-    vec4 sumTint = u_tints[0];
+    float k = max(u_fusionSpan * 0.72, 0.001);
     for (int i = 1; i < MAX_ELEMENTS; i++) {
       if (i >= count) break;
       vec3 cur = evalElementGrad(p, u_rects[i], u_params[i].x);
-      if (cur.x < dMin) {
-        float scale = exp(-clamp((dMin - cur.x) / h, 0.0, 24.0));
-        sumW = sumW * scale + 1.0;
-        sumGrad = sumGrad * scale + cur.yz;
-        sumTint = sumTint * scale + u_tints[i];
-        dMin = cur.x;
-      } else {
-        float w = exp(-clamp((cur.x - dMin) / h, 0.0, 24.0));
-        sumW += w;
-        sumGrad += w * cur.yz;
-        sumTint += w * u_tints[i];
-      }
+      float blend = clamp(0.5 + 0.5 * (cur.x - d) / k, 0.0, 1.0);
+      d = mix(cur.x, d, blend) - k * blend * (1.0 - blend);
+      grad = mix(cur.yz, grad, blend);
+      tint = mix(u_tints[i], tint, blend);
     }
-    float invW = 1.0 / max(sumW, 1e-6);
-    d = dMin - h * log(max(sumW, 1e-6));
-    grad = sumGrad * invW;
-    tint = sumTint * invW;
   }`
     : `  for (int i = 1; i < MAX_ELEMENTS; i++) {
     if (i >= count) break;
@@ -174,18 +120,14 @@ vec3 evalElementGrad(vec2 p, vec4 rect, float rad) {
   return vec3(dist, g);
 }
 
-${mapSceneBody}
-
 mediump float shadowLookup(float d, float blur) {
   float sigma = max(0.5, blur * 0.5);
   float u = clamp((d / sigma + 5.0) * 0.1, 0.0, 1.0);
   return texture2D(u_lut, vec2((u * 255.0 + 0.5) / 256.0, 0.75)).r;
 }
 
-mediump vec4 calcDropShadow(vec2 p, float d, vec2 grad) {
-  float d1 = u_hasFusedElements > 0.5
-    ? mapSceneDist(p - vec2(0.0, 14.0 * u_dpr))
-    : d - grad.y * (14.0 * u_dpr);
+mediump vec4 calcDropShadow(float d, vec2 grad) {
+  float d1 = d - grad.y * (14.0 * u_dpr);
   float d2 = d - grad.y * (2.0 * u_dpr);
   mediump float a1 = shadowLookup(d1, 28.0 * u_dpr) * 0.16;
   mediump float a2 = shadowLookup(d2, 6.0 * u_dpr) * 0.06;
@@ -211,7 +153,7 @@ ${evalSceneBody}
 
   if (d > 0.85) {
     if (d < 50.0 * u_dpr) {
-      mediump vec4 shadow = calcDropShadow(p, d, grad);
+      mediump vec4 shadow = calcDropShadow(d, grad);
       if (shadow.a > 0.001) {
         ${shadowOut}
       }

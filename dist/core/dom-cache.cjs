@@ -43,8 +43,13 @@ function splitTopLevelCommas(str) {
   return parts;
 }
 
+const linearGradSpecCache = new Map();
+
 function extractLinearGradientSpec(bgImage) {
   if (!bgImage || !bgImage.includes('linear-gradient(')) return null;
+  if (linearGradSpecCache.has(bgImage)) {
+    return linearGradSpecCache.get(bgImage);
+  }
   const start = bgImage.indexOf('linear-gradient(');
   let depth = 0;
   let end = -1;
@@ -90,7 +95,10 @@ function extractLinearGradientSpec(bgImage) {
       stops[i].pos = i / last;
     }
   }
-  return { dir, stops };
+  const spec = { dir, stops };
+  if (linearGradSpecCache.size > 256) linearGradSpecCache.clear();
+  linearGradSpecCache.set(bgImage, spec);
+  return spec;
 }
 
 function buildLinearGradient(spec, left, top, right, bottom, ctx) {
@@ -336,22 +344,55 @@ function drawImageElement(ctx, img, r, style) {
   }
 }
 
+const svgGradCache = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
+
 function resolveSvgPaint(raw, svg, vbW, vbH, fallbackColor) {
   if (!raw || raw === 'none' || raw === 'transparent') return 'none';
   if (raw === 'currentColor') return fallbackColor || 'none';
   if (raw.startsWith('url(')) {
     const m = raw.match(/url\(\s*["']?#([^"')]+)["']?\s*\)/);
-    if (m && svg && typeof svg.querySelector === 'function') {
-      const gradEl = svg.querySelector(`[id="${m[1]}"]`);
-      if (gradEl) {
-        const stops = gradEl.querySelectorAll('stop');
-        if (stops.length >= 2) {
-          return { gradEl, stops, vbW, vbH };
-        }
-        if (stops.length === 1) {
-          return stops[0].getAttribute('stop-color') || fallbackColor || 'none';
+    if (m && svg) {
+      const id = m[1];
+      let map = svgGradCache ? svgGradCache.get(svg) : null;
+      if (map && map.has(id)) {
+        return map.get(id);
+      }
+      let resolved = fallbackColor || 'none';
+      if (typeof svg.querySelector === 'function') {
+        const gradEl = svg.querySelector(`[id="${id}"]`);
+        if (gradEl) {
+          const stops = gradEl.querySelectorAll('stop');
+          if (stops.length >= 2) {
+            const x1 = parseFloat(gradEl.getAttribute('x1') || '0') || 0;
+            const y1 = parseFloat(gradEl.getAttribute('y1') || '0') || 0;
+            const x2Attr = gradEl.getAttribute('x2');
+            const y2Attr = gradEl.getAttribute('y2');
+            const x2 = x2Attr !== null ? (x2Attr.includes('%') ? (parseFloat(x2Attr) / 100) * vbW : parseFloat(x2Attr)) : vbW;
+            const y2 = y2Attr !== null ? (y2Attr.includes('%') ? (parseFloat(y2Attr) / 100) * vbH : parseFloat(y2Attr)) : 0;
+            const parsedStops = [];
+            for (let i = 0; i < stops.length; i++) {
+              const s = stops[i];
+              const offRaw = s.getAttribute('offset') || '0';
+              const off = offRaw.includes('%') ? parseFloat(offRaw) / 100 : parseFloat(offRaw);
+              parsedStops.push([
+                Math.max(0, Math.min(1, Number.isNaN(off) ? 0 : off)),
+                s.getAttribute('stop-color') || '#ffffff'
+              ]);
+            }
+            resolved = { x1, y1, x2, y2, parsedStops };
+          } else if (stops.length === 1) {
+            resolved = stops[0].getAttribute('stop-color') || fallbackColor || 'none';
+          }
         }
       }
+      if (svgGradCache) {
+        if (!map) {
+          map = new Map();
+          svgGradCache.set(svg, map);
+        }
+        map.set(id, resolved);
+      }
+      return resolved;
     }
     return fallbackColor || 'none';
   }
@@ -361,20 +402,9 @@ function resolveSvgPaint(raw, svg, vbW, vbH, fallbackColor) {
 function toCanvasStyle(ctx, paint) {
   if (!paint || paint === 'none') return null;
   if (typeof paint === 'string') return paint;
-  const { gradEl, stops, vbW, vbH } = paint;
-  const x1 = parseFloat(gradEl.getAttribute('x1') || '0') || 0;
-  const y1 = parseFloat(gradEl.getAttribute('y1') || '0') || 0;
-  const x2Attr = gradEl.getAttribute('x2');
-  const y2Attr = gradEl.getAttribute('y2');
-  const x2 = x2Attr !== null ? (x2Attr.includes('%') ? (parseFloat(x2Attr) / 100) * vbW : parseFloat(x2Attr)) : vbW;
-  const y2 = y2Attr !== null ? (y2Attr.includes('%') ? (parseFloat(y2Attr) / 100) * vbH : parseFloat(y2Attr)) : 0;
-  const g = ctx.createLinearGradient(x1, y1, x2, y2);
-  for (let i = 0; i < stops.length; i++) {
-    const s = stops[i];
-    const offRaw = s.getAttribute('offset') || '0';
-    const off = offRaw.includes('%') ? parseFloat(offRaw) / 100 : parseFloat(offRaw);
-    const col = s.getAttribute('stop-color') || '#ffffff';
-    g.addColorStop(Math.max(0, Math.min(1, Number.isNaN(off) ? 0 : off)), col);
+  const g = ctx.createLinearGradient(paint.x1, paint.y1, paint.x2, paint.y2);
+  for (let i = 0; i < paint.parsedStops.length; i++) {
+    g.addColorStop(paint.parsedStops[i][0], paint.parsedStops[i][1]);
   }
   return g;
 }
@@ -598,7 +628,6 @@ exports.paintDomSurfaces = function paintDomSurfaces(
         if (SKIP_TAGS.has(tag)) continue;
         if (isGlassOrDescendant(child)) continue;
         if (child.getAttribute('data-lg-ignore') === 'true') continue;
-        if (tag !== 'svg' && child.closest && child.closest('svg')) continue;
 
         const r = child.getBoundingClientRect();
         // Skip entire off-screen subtrees that cannot intersect the active scan band
@@ -627,23 +656,18 @@ exports.paintDomSurfaces = function paintDomSurfaces(
       }
       chain.push(cur);
       const st = window.getComputedStyle(cur);
-      if (st.display === 'none' || parseFloat(st.opacity) === 0) {
+      if (st.display === 'none' || st.opacity === '0') {
         hidden = true;
         break;
       }
-      const ov = st.overflow;
-      const ovX = st.overflowX;
-      const ovY = st.overflowY;
       if (
-        ov === 'hidden' || ov === 'clip' ||
-        ovX === 'hidden' || ovX === 'clip' ||
-        ovY === 'hidden' || ovY === 'clip'
+        (cur.clientHeight === 0 || cur.clientWidth === 0) &&
+        (st.overflow === 'hidden' || st.overflow === 'clip' ||
+         st.overflowY === 'hidden' || st.overflowY === 'clip' ||
+         st.overflowX === 'hidden' || st.overflowX === 'clip')
       ) {
-        const ar = cur.getBoundingClientRect();
-        if (ar.width <= 0 || ar.height <= 0) {
-          hidden = true;
-          break;
-        }
+        hidden = true;
+        break;
       }
       cur = cur.parentElement;
     }
@@ -656,15 +680,16 @@ exports.paintDomSurfaces = function paintDomSurfaces(
   for (let i = 0; i < allEls.length; i++) {
     const el = allEls[i];
     const tag = el.tagName;
-    if (SKIP_TAGS.has(tag)) continue;
-    if (isGlassOrDescendant(el)) continue;
-    if (
-      el.getAttribute('data-lg-ignore') === 'true' ||
-      (el.closest && el.closest('[data-lg-ignore="true"]'))
-    ) {
-      continue;
+    if (onlyElements) {
+      if (SKIP_TAGS.has(tag)) continue;
+      if (
+        el.getAttribute('data-lg-ignore') === 'true' ||
+        (el.closest && el.closest('[data-lg-ignore="true"]'))
+      ) {
+        continue;
+      }
+      if (tag !== 'svg' && el.closest && el.closest('svg')) continue;
     }
-    if (tag !== 'svg' && el.closest && el.closest('svg')) continue;
 
     const r = el.getBoundingClientRect();
     if (r.bottom < minY || r.top > maxY || r.right < 0 || r.left > vw || r.width <= 1 || r.height <= 1) {

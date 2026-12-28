@@ -7,7 +7,6 @@
  */
 
 import { DEFAULT_FUSION_DISTANCE } from '../core/options.js';
-import { isMobileDevice } from '../core/dom.js';
 import { _B0, _B1, _B2 } from '../tables.js';
 import {
   VS_SOURCE,
@@ -30,7 +29,6 @@ export class WebGLGlassRenderer {
       preserveDrawingBuffer: false,
       premultipliedAlpha: true,
       powerPreference: 'high-performance',
-      desynchronized: !isMobileDevice(),
       ...contextOptions
     };
 
@@ -40,10 +38,6 @@ export class WebGLGlassRenderer {
       canvas.getContext('experimental-webgl', opts);
 
     this.gl = tryContext(glOpts);
-    if (!this.gl && glOpts.desynchronized) {
-      const { desynchronized: _, ...fallbackOpts } = glOpts;
-      this.gl = tryContext(fallbackOpts);
-    }
 
     if (!this.gl) {
       throw new Error('WebGL not supported');

@@ -134,15 +134,9 @@ function blitClusterToProxy(proxy, c, sourceCanvas, bufW, bufH, dpr, renderedLow
   const sw = Math.min(bufW - sx, pw - dx);
   const sh = Math.min(bufH - sy, ph - dy);
 
-  if (dx === 0 && dy === 0 && sw === pw && sh === ph) {
-    proxy.ctx.globalCompositeOperation = 'copy';
-    proxy.ctx.drawImage(sourceCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
-    proxy.ctx.globalCompositeOperation = 'source-over';
-  } else {
-    proxy.ctx.clearRect(0, 0, pw, ph);
-    if (sw > 0 && sh > 0) {
-      proxy.ctx.drawImage(sourceCanvas, sx, sy, sw, sh, dx, dy, sw, sh);
-    }
+  proxy.ctx.clearRect(0, 0, pw, ph);
+  if (sw > 0 && sh > 0) {
+    proxy.ctx.drawImage(sourceCanvas, sx, sy, sw, sh, dx, dy, sw, sh);
   }
 
   renderedLowerItems.push({
@@ -599,6 +593,9 @@ function getClipRect(ctrl) {
   return { left, top, right, bottom };
 }
 
+let lastRenderScrollX = 0;
+let lastRenderScrollY = 0;
+
 function renderAllActiveLenses() {
   rafScheduled = false;
   if (typeof document === 'undefined' || controllerRegistry.size === 0) {
@@ -608,6 +605,16 @@ function renderAllActiveLenses() {
       }
     }
     return;
+  }
+
+  const curScrollX = window.scrollX || 0;
+  const curScrollY = window.scrollY || 0;
+  if (curScrollX !== lastRenderScrollX || curScrollY !== lastRenderScrollY) {
+    lastRenderScrollX = curScrollX;
+    lastRenderScrollY = curScrollY;
+    for (const ctrl of controllerRegistry) ctrl.invalidateRect();
+    domCacheDirty = true;
+    stageDirty = true;
   }
 
   const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -1273,9 +1280,7 @@ export function attachGlobalStageListeners() {
     window.addEventListener('load', onFullLoad, { once: true });
   }
 
-  const ios = isIOSDevice();
   let scrollRestTimer = null;
-  let lastMobileCacheAt = 0;
   const onScroll = (e) => {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const target = e && e.target;
@@ -1291,14 +1296,7 @@ export function attachGlobalStageListeners() {
 
     for (const ctrl of controllerRegistry) ctrl.invalidateRect();
 
-    if (ios) {
-      if (now - lastMobileCacheAt >= 100) {
-        lastMobileCacheAt = now;
-        domCacheDirty = true;
-      }
-    } else {
-      domCacheDirty = true;
-    }
+    domCacheDirty = true;
     stageDirty = true;
     scheduleStageRedraw(true);
 

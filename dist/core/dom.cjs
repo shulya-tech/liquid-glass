@@ -3,14 +3,24 @@
  * Handles CSS color parsing, mobile device heuristics, and canvas capability checks
  */
 
+let cachedLiveBgCanvas = null;
+let lastLiveBgCheckAt = 0;
+
 /**
- * Checks if a live user-provided canvas exists in the background
+ * Checks if a live user-provided canvas exists in the background (cached to avoid DOM queries at 30Hz)
  */
 exports.hasLiveBackgroundCanvas = function hasLiveBackgroundCanvas() {
   if (typeof document === 'undefined') return false;
+  if (cachedLiveBgCanvas && cachedLiveBgCanvas.isConnected) {
+    return cachedLiveBgCanvas.width > 0 && cachedLiveBgCanvas.height > 0;
+  }
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  if (now - lastLiveBgCheckAt < 400) return false;
+  lastLiveBgCheckAt = now;
   const c = document.querySelector(
     'canvas:not(.lg-lens-canvas):not(.lg-cluster-canvas):not(.lg-webgl-canvas)'
   );
+  cachedLiveBgCanvas = c || null;
   return Boolean(c && c.width > 0 && c.height > 0);
 }
 
