@@ -32,7 +32,8 @@ export function useLiquidGlass(options = {}) {
         fusionDistance: options.fusionDistance,
         zIndex: options.zIndex,
         enabled: options.enabled,
-        dpr: options.dpr
+        dpr: options.dpr,
+        domCachePad: options.domCachePad
       });
     }
   }, [
@@ -43,7 +44,8 @@ export function useLiquidGlass(options = {}) {
     options.fusionDistance,
     options.zIndex,
     options.enabled,
-    options.dpr
+    options.dpr,
+    options.domCachePad
   ]);
 
   return ref;
@@ -62,6 +64,7 @@ export const LiquidGlass = forwardRef(function LiquidGlass(
     zIndex,
     enabled = true,
     dpr = OPTICAL_DEFAULTS.dpr,
+    domCachePad = OPTICAL_DEFAULTS.domCachePad,
     as: Component = 'div',
     style,
     className,
@@ -78,7 +81,8 @@ export const LiquidGlass = forwardRef(function LiquidGlass(
     fusionDistance,
     zIndex,
     enabled,
-    dpr
+    dpr,
+    domCachePad
   });
 
   const setRefs = useCallback(

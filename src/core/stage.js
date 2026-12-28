@@ -26,7 +26,8 @@ let domBelowCanvas = null;
 let domBelowCtx = null;
 let layeredStageCanvas = null;
 let layeredStageCtx = null;
-const DOM_PAD_Y = 200;
+const DEFAULT_DOM_PAD_Y = 200;
+let activeDomPadY = DEFAULT_DOM_PAD_Y;
 let domCacheDirty = true;
 let domCacheHasContent = false;
 let domBelowHasContent = false;
@@ -67,7 +68,7 @@ function getBodyBg() {
   return cachedBodyBgClean;
 }
 
-function ensureStageBuffers(customDpr = 0, frosted = 0) {
+function ensureStageBuffers(customDpr = 0, frosted = 0, domPadY = activeDomPadY) {
   if (typeof document === 'undefined') return false;
   const dpr = getDevicePixelRatio(customDpr, frosted);
   const docEl = document.documentElement;
@@ -75,7 +76,7 @@ function ensureStageBuffers(customDpr = 0, frosted = 0) {
   const vh = window.innerHeight || (docEl ? docEl.clientHeight : 768);
   const bufW = Math.max(1, Math.round(vw * dpr));
   const bufH = Math.max(1, Math.round(vh * dpr));
-  const cacheH = Math.max(1, Math.round((vh + DOM_PAD_Y * 2) * dpr));
+  const cacheH = Math.max(1, Math.round((vh + domPadY * 2) * dpr));
 
   if (!stageCanvas) {
     stageCanvas = document.createElement('canvas');
@@ -441,8 +442,15 @@ function isFullViewportCanvas(c, vw, vh) {
   );
 }
 
-function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0, clusterBoxes = null, frosted = 0) {
-  if (!ensureStageBuffers(customDpr, frosted)) return;
+function captureViewportStage(
+  customDpr = 0,
+  scanMinY = -40,
+  scanMaxY = 0,
+  clusterBoxes = null,
+  frosted = 0,
+  domPadY = activeDomPadY
+) {
+  if (!ensureStageBuffers(customDpr, frosted, domPadY)) return;
   const dpr = getDevicePixelRatio(customDpr, frosted);
   const bw = stageCanvas.width;
   const bh = stageCanvas.height;
@@ -472,7 +480,7 @@ function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0, clust
   }
 
   const curScrollY = typeof window !== 'undefined' ? (window.scrollY || window.pageYOffset || 0) : 0;
-  if (!domCacheDirty && domCacheCanvas && Math.abs(curScrollY - domCacheScrollY) > DOM_PAD_Y - 40) {
+  if (!domCacheDirty && domCacheCanvas && Math.abs(curScrollY - domCacheScrollY) > Math.max(0, domPadY - 40)) {
     domCacheDirty = true;
   }
 
@@ -480,12 +488,15 @@ function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0, clust
     const ch = domCacheCanvas ? domCacheCanvas.height : bh;
     const paddedClusterBoxes =
       clusterBoxes && clusterBoxes.length > 0
-        ? clusterBoxes.map((b) => ({
-            left: b.left,
-            top: b.top - DOM_PAD_Y,
-            right: b.right,
-            bottom: b.bottom + DOM_PAD_Y,
-          }))
+        ? clusterBoxes.map((b) => {
+            const p = typeof b.pad === 'number' ? b.pad : domPadY;
+            return {
+              left: b.left,
+              top: b.top - p,
+              right: b.right,
+              bottom: b.bottom + p,
+            };
+          })
         : null;
     const counts = renderDomSurfacesToCache(
       domCacheCanvas,
@@ -496,12 +507,12 @@ function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0, clust
       vh,
       bw,
       ch,
-      -DOM_PAD_Y,
-      vh + DOM_PAD_Y,
+      -domPadY,
+      vh + domPadY,
       paddedClusterBoxes,
       domBelowCtx,
       cachedUserBgCanvas,
-      -DOM_PAD_Y
+      -domPadY
     );
     domBelowHasContent = counts.belowCount > 0;
     domCacheHasContent = counts.aboveCount > 0;
@@ -526,7 +537,7 @@ function captureViewportStage(customDpr = 0, scanMinY = -40, scanMaxY = 0, clust
     stageCtx.fillRect(0, 0, bw, bh);
   }
 
-  const domDyPx = Math.round((domCacheScrollY - curScrollY - DOM_PAD_Y) * dpr);
+  const domDyPx = Math.round((domCacheScrollY - curScrollY - domPadY) * dpr);
   if (domBelowHasContent && domBelowCanvas) {
     stageCtx.drawImage(domBelowCanvas, 0, domDyPx);
   }
@@ -656,6 +667,7 @@ function renderAllActiveLenses() {
   const visible = [];
   let maxFrosted = 0;
   let activeDpr = 0;
+  let maxDomPad = 0;
 
   for (const ctrl of controllerRegistry) {
     if (!ctrl._mounted || !ctrl.enabled || !ctrl.element) {
@@ -917,6 +929,16 @@ function renderAllActiveLenses() {
 
     const primaryCtrl = group[group.length - 1].ctrl;
     const zIndex = primaryCtrl._cachedZIndex ?? 20;
+    let groupDomPad = DEFAULT_DOM_PAD_Y;
+    if (group.length > 0) {
+      groupDomPad = 0;
+      for (let gi = 0; gi < group.length; gi++) {
+        const p = group[gi].ctrl.options.domCachePad;
+        const padVal = typeof p === 'number' ? p : DEFAULT_DOM_PAD_Y;
+        if (padVal > groupDomPad) groupDomPad = padVal;
+      }
+    }
+    if (groupDomPad > maxDomPad) maxDomPad = groupDomPad;
     const isHollowClear =
       group.length === 1 &&
       (primaryCtrl.options.frosted || 0) <= 0 &&
@@ -932,16 +954,16 @@ function renderAllActiveLenses() {
       const inB = elR.bottom - inset;
       if (inR > inL + 4 && inB > inT + 4) {
         nextDomCaptureBoxes.push(
-          { left: boxLeft, top: boxTop, right: boxRight, bottom: Math.min(boxBottom, inT) },
-          { left: boxLeft, top: Math.max(boxTop, inB), right: boxRight, bottom: boxBottom },
-          { left: boxLeft, top: Math.max(boxTop, inT), right: Math.min(boxRight, inL), bottom: Math.min(boxBottom, inB) },
-          { left: Math.max(boxLeft, inR), top: Math.max(boxTop, inT), right: boxRight, bottom: Math.min(boxBottom, inB) }
+          { left: boxLeft, top: boxTop, right: boxRight, bottom: Math.min(boxBottom, inT), pad: groupDomPad },
+          { left: boxLeft, top: Math.max(boxTop, inB), right: boxRight, bottom: boxBottom, pad: groupDomPad },
+          { left: boxLeft, top: Math.max(boxTop, inT), right: Math.min(boxRight, inL), bottom: Math.min(boxBottom, inB), pad: groupDomPad },
+          { left: Math.max(boxLeft, inR), top: Math.max(boxTop, inT), right: boxRight, bottom: Math.min(boxBottom, inB), pad: groupDomPad }
         );
       } else {
-        nextDomCaptureBoxes.push({ left: boxLeft, top: boxTop, right: boxRight, bottom: boxBottom });
+        nextDomCaptureBoxes.push({ left: boxLeft, top: boxTop, right: boxRight, bottom: boxBottom, pad: groupDomPad });
       }
     } else {
-      nextDomCaptureBoxes.push({ left: boxLeft, top: boxTop, right: boxRight, bottom: boxBottom });
+      nextDomCaptureBoxes.push({ left: boxLeft, top: boxTop, right: boxRight, bottom: boxBottom, pad: groupDomPad });
     }
 
     const useSelfProxy = Boolean(isIOSDevice() && group.length === 1);
@@ -1013,10 +1035,16 @@ function renderAllActiveLenses() {
     }
   }
 
+  if (activeDomPadY !== maxDomPad) {
+    activeDomPadY = maxDomPad;
+    domCacheDirty = true;
+    stageDirty = true;
+  }
+
   let activeSourceCanvas = stageCanvas;
   const needsCapture = stageDirty || !stageCanvas || !stageCtx || anyMissingTex;
   if (needsCapture) {
-    activeSourceCanvas = captureViewportStage(activeDpr, scanMinY, scanMaxY, nextDomCaptureBoxes, maxFrosted) || stageCanvas;
+    activeSourceCanvas = captureViewportStage(activeDpr, scanMinY, scanMaxY, nextDomCaptureBoxes, maxFrosted, maxDomPad) || stageCanvas;
     stageDirty = false;
   } else if (
     !domCacheHasContent &&
@@ -1355,7 +1383,7 @@ export function attachGlobalStageListeners() {
       if (curX === lastRenderScrollX && curY === lastRenderScrollY) {
         return;
       }
-      if (Math.abs(curY - domCacheScrollY) > DOM_PAD_Y - 40) {
+      if (Math.abs(curY - domCacheScrollY) > Math.max(0, activeDomPadY - 40)) {
         domCacheDirty = true;
       }
     }

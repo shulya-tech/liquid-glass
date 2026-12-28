@@ -278,7 +278,7 @@ const LiquidGlassController = exports.LiquidGlassController = class LiquidGlassC
       changed = true;
     }
 
-    for (const key of ['rim', 'ior', 'height', 'frosted', 'fusionDistance', 'dpr']) {
+    for (const key of ['rim', 'ior', 'height', 'frosted', 'fusionDistance', 'dpr', 'domCachePad']) {
       if (merged[key] !== this.options[key]) {
         this.options[key] = merged[key];
         changed = true;
@@ -356,7 +356,8 @@ function readAttrOptions(el, defaults = {}) {
     'data-lg-frosted': 'frosted',
     'data-lg-fusion-distance': 'fusionDistance',
     'data-lg-z-index': 'zIndex',
-    'data-lg-dpr': 'dpr'
+    'data-lg-dpr': 'dpr',
+    'data-lg-dom-cache-pad': 'domCachePad'
   };
   for (const attr in map) {
     const val = el.getAttribute(attr);

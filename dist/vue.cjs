@@ -38,6 +38,7 @@ const LiquidGlass = exports.LiquidGlass = defineComponent({
     zIndex: { type: Number, default: undefined },
     enabled: { type: Boolean, default: true },
     dpr: { type: Number, default: OPTICAL_DEFAULTS.dpr },
+    domCachePad: { type: Number, default: OPTICAL_DEFAULTS.domCachePad },
     tag: { type: String, default: 'div' }
   },
   setup(props, { slots, attrs }) {
@@ -52,7 +53,8 @@ const LiquidGlass = exports.LiquidGlass = defineComponent({
       fusionDistance: props.fusionDistance,
       zIndex: props.zIndex,
       enabled: props.enabled,
-      dpr: props.dpr
+      dpr: props.dpr,
+      domCachePad: props.domCachePad
     });
 
     onMounted(() => {
@@ -70,7 +72,8 @@ const LiquidGlass = exports.LiquidGlass = defineComponent({
         props.fusionDistance,
         props.zIndex,
         props.enabled,
-        props.dpr
+        props.dpr,
+        props.domCachePad
       ],
       () => {
         if (controller) {

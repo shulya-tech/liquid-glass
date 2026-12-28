@@ -45,7 +45,8 @@ export function LiquidGlass(props) {
     'fusionDistance',
     'zIndex',
     'enabled',
-    'dpr'
+    'dpr',
+    'domCachePad'
   ]);
 
   const el = document.createElement(local.as || 'div');
@@ -110,7 +111,8 @@ export function LiquidGlass(props) {
     fusionDistance: local.fusionDistance ?? OPTICAL_DEFAULTS.fusionDistance,
     zIndex: local.zIndex,
     enabled: local.enabled ?? true,
-    dpr: local.dpr ?? OPTICAL_DEFAULTS.dpr
+    dpr: local.dpr ?? OPTICAL_DEFAULTS.dpr,
+    domCachePad: local.domCachePad ?? OPTICAL_DEFAULTS.domCachePad
   });
 
   const controller = new LiquidGlassController(el, getOpts());

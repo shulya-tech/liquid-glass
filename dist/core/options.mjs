@@ -14,7 +14,8 @@ export const OPTICAL_DEFAULTS = Object.freeze({
   height: 18,
   frosted: 0,
   fusionDistance: 88,
-  dpr: 0
+  dpr: 0,
+  domCachePad: 200
 });
 
 export const OPTICAL_LIMITS = Object.freeze({
@@ -22,7 +23,8 @@ export const OPTICAL_LIMITS = Object.freeze({
   ior: Object.freeze({ min: 1.05, max: 2.20 }),
   height: Object.freeze({ min: 2, max: 50 }),
   frosted: Object.freeze({ min: 0, max: 32 }),
-  dpr: Object.freeze({ min: 0.5, max: 3.0 })
+  dpr: Object.freeze({ min: 0.5, max: 3.0 }),
+  domCachePad: Object.freeze({ min: 0, max: 1200 })
 });
 
 export function clampNumber(val, fallback, min, max) {
@@ -68,6 +70,12 @@ export function normalizeOptions(options = {}) {
     dpr:
       typeof options.dpr === 'number' && options.dpr > 0
         ? clampNumber(options.dpr, 1, OPTICAL_LIMITS.dpr.min, OPTICAL_LIMITS.dpr.max)
-        : 0
+        : 0,
+    domCachePad: clampNumber(
+      options.domCachePad,
+      OPTICAL_DEFAULTS.domCachePad,
+      OPTICAL_LIMITS.domCachePad.min,
+      OPTICAL_LIMITS.domCachePad.max
+    )
   };
 }

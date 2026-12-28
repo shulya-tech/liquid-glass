@@ -22,6 +22,7 @@ export class LiquidGlassDirective {
     this.zIndex = undefined;
     this.enabled = true;
     this.dpr = OPTICAL_DEFAULTS.dpr;
+    this.domCachePad = OPTICAL_DEFAULTS.domCachePad;
     this.liquidGlass = null;
     this._controller = null;
   }
@@ -38,7 +39,8 @@ export class LiquidGlassDirective {
       fusionDistance: this.fusionDistance,
       zIndex: this.zIndex,
       enabled: this.enabled,
-      dpr: this.dpr
+      dpr: this.dpr,
+      domCachePad: this.domCachePad
     };
   }
 
