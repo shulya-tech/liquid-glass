@@ -75,6 +75,10 @@ export class WebGLGlassRenderer {
       gl.STATIC_DRAW
     );
 
+    // 4-quad hollow frame buffer (9-slice without center) for clear untinted blocks
+    this.hollowBuffer = gl.createBuffer();
+    this._hollowVerts = new Float32Array(24 * 2);
+
     this._unfusedLocs = this._getMainLocations(this.programUnfused);
     this._fusedLocs = this._getMainLocations(this.programFused);
     this.uDownsampleImage = gl.getUniformLocation(this.downsampleProgram, 'u_image');
@@ -282,7 +286,63 @@ export class WebGLGlassRenderer {
     gl.uniform4fv(locs.uRects, this._rectsBuf);
     gl.uniform4fv(locs.uParams, this._paramsBuf);
     gl.uniform4fv(locs.uTints, this._tintsBuf);
+
+    if (
+      !cluster.hasFused &&
+      count === 1 &&
+      clusterFrosted <= 0 &&
+      (cElements[0].tint ? cElements[0].tint[3] : 0) <= 0.001
+    ) {
+      const el = cElements[0];
+      const radPx = Math.min((el.borderRadius || 0) * dpr, el.w * 0.5 * dpr, el.h * 0.5 * dpr);
+      const insetPx = Math.max(rimPx, radPx) + 2.0 * dpr;
+      const inL = el.x * dpr + insetPx;
+      const inR = (el.x + el.w) * dpr - insetPx;
+      const inT = el.y * dpr + insetPx;
+      const inB = (el.y + el.h) * dpr - insetPx;
+      if (inR > inL + 4.0 && inB > inT + 4.0) {
+        const boxL = cluster.scissorX;
+        const boxR = cluster.scissorX + cluster.scissorW;
+        const boxB = h - cluster.scissorY;
+        const boxT = boxB - cluster.scissorH;
+        this._drawHollowFrame(locs.aPos, w, h, boxL, boxT, boxR, boxB, inL, inT, inR, inB);
+        return;
+      }
+    }
     this._drawQuad(locs.aPos);
+  }
+
+  _drawHollowFrame(aPos, w, h, bL, bT, bR, bB, iL, iT, iR, iB) {
+    const gl = this.gl;
+    const v = this._hollowVerts;
+    let idx = 0;
+    const pushRect = (x0, y0, x1, y1) => {
+      if (x1 <= x0 || y1 <= y0) return;
+      const nx0 = (x0 / w) * 2.0 - 1.0;
+      const nx1 = (x1 / w) * 2.0 - 1.0;
+      const ny0 = 1.0 - (y0 / h) * 2.0;
+      const ny1 = 1.0 - (y1 / h) * 2.0;
+      v[idx++] = nx0; v[idx++] = ny0;
+      v[idx++] = nx1; v[idx++] = ny0;
+      v[idx++] = nx0; v[idx++] = ny1;
+      v[idx++] = nx1; v[idx++] = ny0;
+      v[idx++] = nx1; v[idx++] = ny1;
+      v[idx++] = nx0; v[idx++] = ny1;
+    };
+    const cL = Math.max(bL, iL);
+    const cR = Math.min(bR, iR);
+    const cT = Math.max(bT, iT);
+    const cB = Math.min(bB, iB);
+    pushRect(bL, bT, bR, cT);
+    pushRect(bL, cB, bR, bB);
+    pushRect(bL, cT, cL, cB);
+    pushRect(cR, cT, bR, cB);
+    if (idx === 0) return;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.hollowBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, v.subarray(0, idx), gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(aPos);
+    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, idx / 2);
   }
 
   _drawQuad(aPos) {
@@ -490,6 +550,7 @@ export class WebGLGlassRenderer {
     const gl = this.gl;
     this._destroyBlurBuffers();
     if (this.quadBuffer) gl.deleteBuffer(this.quadBuffer);
+    if (this.hollowBuffer) gl.deleteBuffer(this.hollowBuffer);
     if (this.sourceTex) gl.deleteTexture(this.sourceTex);
     if (this.lutTex) gl.deleteTexture(this.lutTex);
     if (this.programUnfused) gl.deleteProgram(this.programUnfused);

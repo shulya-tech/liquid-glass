@@ -31,7 +31,7 @@ export function hasLiveBackgroundCanvas() {
  */
 export function parseCssRgba(str) {
   if (!str || str === 'transparent' || str === 'rgba(0, 0, 0, 0)') {
-    return [38, 66, 138, 0.52];
+    return [255, 255, 255, 0];
   }
   const m = str.match(/rgba?\(\s*([\d.]+)\s*[, ]\s*([\d.]+)\s*[, ]\s*([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)/);
   if (m) {

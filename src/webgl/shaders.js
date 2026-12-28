@@ -258,6 +258,10 @@ ${evalSceneBody}
   mediump float activeTintA = mTint.a;
   mediump float invTA = 1.0 - activeTintA;
 
+  if (d < -u_rim && u_frosted <= 0.001 && activeTintA <= 0.001) {
+    discard;
+  }
+
   vec2 offset = vec2(0.0);
   mediump float topSheenVal = 0.0;
   float disp = 0.0;

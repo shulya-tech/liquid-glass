@@ -50,7 +50,7 @@ Here is how `@shulya/liquid-glass` compares:
    Unlike Three.js or Babylon.js, which create 3D camera matrices, scene graphs, and geometry meshes, `@shulya/liquid-glass` runs as a pure **2D Screen-Space shader**. It evaluates 2D Signed Distance Fields (SDFs) directly on the pixels of your elements. No 3D meshes, no matrix inversions, no overhead.
 
 2. **Empirical Optical Calibration Matrix (Hardware LUT)**  
-   Optical refraction, chromatic dispersion (wavelength-dependent index of refraction), specular rim sheen, and edge glints are pre-computed into a 256-point calibration matrix (`tables/optical_calibration_matrix.xlsx`). On the GPU, these are read via a 1-pixel bilinear LUT texture in a **single clock cycle**.
+   Optical refraction, chromatic dispersion (wavelength-dependent index of refraction), specular rim sheen, edge glints, and drop-shadow attenuation are pre-computed into a `256×2` calibration texture (`tables/optical_calibration_matrix.xlsx`). On the GPU, these are sampled in a **single clock cycle** with zero expensive `exp()`/`log()` loops in the fragment shader.
 
 3. **Singularity-Free Liquid Coalescence (`fusionDistance` + `zIndex`)**  
    When two or more glass elements sharing the same `zIndex` come within `fusionDistance`, surface tension pulls them into a single, seamless liquid meniscus. Our analytical $C^1$-continuous bridging formula prevents neck erosion, while gradient-proportional deflection eliminates ray crossing, singularities, and visual tears.
@@ -367,13 +367,32 @@ const gl = canvas.getContext("webgl", {
 
 ---
 
+## Zero-Lag Scroll Synchronization (Optional)
+
+In modern browsers, native scrolling (`wheel` / touch / scrollbar) runs on a separate compositor thread ahead of JavaScript `scroll` and `requestAnimationFrame` events, which can cause a 1–2 frame lag behind `fixed`/`sticky` glass layers.
+
+If your site uses a JS-driven smooth scroller (such as **Lenis** or a custom `wheel` `requestAnimationFrame` loop), call `redrawStageNow(true)` in the same `requestAnimationFrame` tick right after updating the scroll position so the DOM scroll and the WebGL glass render in the exact same frame:
+
+```js
+import { redrawStageNow } from "@shulya/liquid-glass";
+
+function raf(time) {
+  lenis.raf(time);
+  redrawStageNow(true);
+  requestAnimationFrame(raf);
+}
+requestAnimationFrame(raf);
+```
+
+---
+
 ## Pre-Computed Calibration Dataset
 
 The library includes pre-computed empirical lookup tables located in:
 
 - `tables/optical_calibration_matrix.xlsx` (Excel workbook for inspection and optical curve design)
 - `tables/optical_calibration_matrix.csv` (CSV mirror)
-- `dist/tables.mjs` (`Float32Array` runtime lookup arrays `_T0` – `_T4`)
+- `dist/tables.mjs` (`Float32Array` runtime lookup arrays `_T0` – `_T4`, `_B0` – `_B2`, `_S0`)
 
 ---
 
