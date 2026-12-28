@@ -9,6 +9,8 @@
 
 **`@shulya/liquid-glass`** is an ultra-fast, hardware-accelerated optical liquid glass engine for modern web applications. Turn any HTML container, card, navigation bar, modal, or interactive element into realistic, refractive **Liquid Glass** with real-time controls over **`rim`**, **`ior`**, **`height`**, **`frosted`**, and organic **`fusionDistance`** (liquid surface merging across shared `zIndex` layers).
 
+> **Note: I managed to achieve zero-lag scrolling by taking full control over handling all scroll types, and I will likely publish this solution in future updates. In the meantime, I have added the ability for you to implement your own solution and documented it in [Zero-Lag Scroll Synchronization](#zero-lag-scroll-synchronization-optional). You can see the live result at [https://shulya.tech](https://shulya.tech).**
+
 - **Live Interactive Demo:** [https://liquid.shulya.tech](https://liquid.shulya.tech)
 - **Documentation (Wiki):** [https://github.com/shulya-tech/liquid-glass/wiki](https://github.com/shulya-tech/liquid-glass/wiki)
 - **NPM Package:** [https://www.npmjs.com/package/@shulya/liquid-glass](https://www.npmjs.com/package/@shulya/liquid-glass)
@@ -63,6 +65,12 @@ Here is how `@shulya/liquid-glass` compares:
 
 6. **Butteraugli-Calibrated Adaptive DPR & Viewport Culling**  
    By default (`dpr: 0`), the engine automatically selects a perceptually calibrated DPR based on `frosted` level and browser/device (`2.0` → `1.5` → `1.25` → `1.0` on desktop; `1.35` → `1.2` → `1.05` → `1.0` on mobile and Apple Safari) with smooth `smoothstep` SDF edge anti-aliasing. Off-screen elements are automatically culled via `IntersectionObserver`, and scrollable containers use lightweight parent-mounted 2D proxy canvases fed by a single offscreen WebGL context.
+
+7. **Buffered DOM Surface Cache (`domCachePad`) & Hollow Clear-Glass Culling**  
+   The stage compositor caches DOM surfaces into a shared offscreen buffer sized to the maximum `domCachePad` among active blocks on screen (default `200 px`), while filtering `paintDomSurfaces` to each block's vertically padded `clusterBox` (`[top - domCachePad, bottom + domCachePad]`). Scrolling within the buffer shifts the cached DOM layer with a single `drawImage` instead of re-traversing the DOM on every frame, and hover-triggered CSS transitions during scroll do not invalidate the cache. For clear-glass elements (`frosted === 0` with no WebGL tint), the interior is excluded from both DOM surface capture and fragment shader shading.
+
+8. **High-Performance GPU Upload Path**  
+   WebGL contexts request `powerPreference: 'high-performance'` and upload the stage canvas via direct `texSubImage2D(..., sourceCanvas)` to preserve fast GPU-to-GPU `CopyTexture` paths without CPU readbacks.
 
 ---
 
@@ -119,6 +127,7 @@ Every component, hook, directive, and controller accepts the following configura
 | **`fusionDistance`** |     `number`     |  **`88`**  |  `10`  | `200`  | Distance threshold (in `px`) for liquid bridge formation between adjacent elements sharing the same `z-index`.                                                                                                                                                                                    |
 | **`zIndex`**         |     `number`     |   `auto`   |   —    |   —    | Layer index controlling stacking order and liquid merging. Elements with the **exact same `z-index` automatically fuse** like physical liquid drops; elements with different `z-index` slide independently as separate optical layers (higher layers refract lower layers and their DOM content). |
 | **`dpr`**            |     `number`     |  **`0`**   | `0.5`  | `3.0`  | Custom device pixel ratio override (`0` = Butteraugli-calibrated automatic DPR based on `frosted` and device/Safari).                                                                                                                                                                             |
+| **`domCachePad`**    |     `number`     | **`200`**  |  `0`   | `1200` | Vertical DOM cache buffer padding in `px` (e.g. `200`, `400`, `800`). Expands this element's DOM capture band `[top - domCachePad, bottom + domCachePad]` and sets the shared `domCacheCanvas` buffer height to `Math.max(...)` across active blocks on screen. Also supported via `data-lg-dom-cache-pad`. |
 | **`enabled`**        |    `boolean`     | **`true`** |   —    |   —    | Dynamically enable or pause the Liquid Glass optical effect.                                                                                                                                                                                                                                      |
 | **`borderRadius`**   | `number \| null` |   `null`   |  `0`   | `999`  | Optional corner radius override in `px` (inherits CSS `border-radius` by default).                                                                                                                                                                                                                |
 
