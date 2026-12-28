@@ -8,6 +8,7 @@ const { DEFAULT_FUSION_DISTANCE } = require('./options.cjs');
 const { getDevicePixelRatio,
   hasLiveBackgroundCanvas,
   getRectDistance,
+  isMobileDevice,
   isIOSDevice } = require('./dom.cjs');
 const { renderDomSurfacesToCache, renderGlassSubtreesToCanvas } = require('./dom-cache.cjs');
 const { renderIsolatedController } = require('../canvas2d/isolated.cjs');
@@ -593,9 +594,44 @@ function getClipRect(ctrl) {
 
 let lastRenderScrollX = 0;
 let lastRenderScrollY = 0;
+let lastScrollEventAt = 0;
+let lastPerfLogAt = 0;
+let lastRafFrameAt = 0;
+let emaFrameMs = 16.67;
+let perfHudEl = null;
+
+function isPerfDebugEnabled() {
+  if (typeof window === 'undefined') return false;
+  if (window.__LG_DEBUG__) return true;
+  try {
+    return window.location && window.location.search.indexOf('lg_debug=1') !== -1;
+  } catch {
+    return false;
+  }
+}
+
+function updatePerfHud(stats) {
+  if (typeof document === 'undefined' || !document.body) return;
+  if (!perfHudEl) {
+    perfHudEl = document.createElement('div');
+    perfHudEl.id = 'lg-perf-hud';
+    perfHudEl.setAttribute('data-lg-ignore', 'true');
+    perfHudEl.style.cssText =
+      'position:fixed;bottom:8px;right:8px;z-index:999999;pointer-events:none;background:rgba(10,12,24,0.88);color:#e2e8f0;font:11px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,0.16);white-space:pre;';
+    document.body.appendChild(perfHudEl);
+  }
+  perfHudEl.textContent =
+    `LG ${stats.fps}fps (${stats.frameMs.toFixed(1)}ms) | js:${stats.totalMs.toFixed(1)}ms dpr:${stats.dpr.toFixed(2)} c:${stats.clusters}\n` +
+    `dom:${stats.domCacheMs.toFixed(1)} gl:${stats.webglMs.toFixed(1)} blit:${stats.proxyBlitMs.toFixed(1)} lay:${stats.layoutMs.toFixed(1)}\n` +
+    `scrollLag:${stats.scrollLagMs.toFixed(1)}ms`;
+}
 
 function renderAllActiveLenses() {
   rafScheduled = false;
+  const tStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  let domCacheMs = 0;
+  let webglMs = 0;
+  let proxyBlitMs = 0;
   if (typeof document === 'undefined' || controllerRegistry.size === 0) {
     for (const layer of zLayers.values()) {
       if (layer.canvas.style.visibility !== 'hidden') {
@@ -961,7 +997,9 @@ function renderAllActiveLenses() {
   let activeSourceCanvas = stageCanvas;
   const needsCapture = stageDirty || !stageCanvas || !stageCtx || anyMissingTex;
   if (needsCapture) {
+    const tCap0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     activeSourceCanvas = captureViewportStage(activeDpr, scanMinY, scanMaxY, activeClusterBoxes, maxFrosted) || stageCanvas;
+    domCacheMs += (typeof performance !== 'undefined' ? performance.now() : Date.now()) - tCap0;
     stageDirty = false;
   } else if (
     !domCacheHasContent &&
@@ -1113,6 +1151,7 @@ function renderAllActiveLenses() {
           top: c._anchorTop
         }));
         const primaryOpts = fixedClusters[0].options;
+        const tGl0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
         layer.renderer.render({
           sourceCanvas: layerSourceCanvas,
           clusters: fixedClusters,
@@ -1123,6 +1162,7 @@ function renderAllActiveLenses() {
           dpr,
           sourceCanvasDirty: layerSourceDirty
         });
+        webglMs += (typeof performance !== 'undefined' ? performance.now() : Date.now()) - tGl0;
         for (let fi = 0; fi < fixedClusters.length; fi++) {
           const fc = fixedClusters[fi];
           renderedLowerItems.push({
@@ -1149,6 +1189,7 @@ function renderAllActiveLenses() {
       } else {
         for (let i = 0; i < parentClusters.length; i++) {
           const c = parentClusters[i];
+          const tGl0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
           offscreen.renderer.render({
             sourceCanvas: layerSourceCanvas,
             clusters: [c],
@@ -1159,6 +1200,8 @@ function renderAllActiveLenses() {
             dpr,
             sourceCanvasDirty: i === 0 ? layerSourceDirty : false
           });
+          const tGl1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          webglMs += tGl1 - tGl0;
 
           const proxy = c._useSelfProxy && c._elemRect
             ? ensureSelfProxy(
@@ -1179,6 +1222,7 @@ function renderAllActiveLenses() {
                 dpr
               );
           blitClusterToProxy(proxy, c, offscreen.canvas, bufW, bufH, dpr, renderedLowerItems);
+          proxyBlitMs += (typeof performance !== 'undefined' ? performance.now() : Date.now()) - tGl1;
         }
       }
     }
@@ -1206,6 +1250,44 @@ function renderAllActiveLenses() {
       if (ctrl._ensureFallbackCanvas()) {
         if (ctrl._canvas) ctrl._canvas.style.visibility = 'visible';
         renderIsolatedController(ctrl, rect, { stageCtx, blurCtx: stageCtx });
+      }
+    }
+  }
+
+  const tEnd = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const totalMs = Math.max(0, tEnd - tStart);
+  const layoutMs = Math.max(0, totalMs - domCacheMs - webglMs - proxyBlitMs);
+  const scrollLagMs = lastScrollEventAt > 0 ? Math.max(0, tEnd - lastScrollEventAt) : 0;
+  lastScrollEventAt = 0;
+
+  if (lastRafFrameAt > 0) {
+    const dt = tStart - lastRafFrameAt;
+    if (dt > 0 && dt < 250) {
+      emaFrameMs = emaFrameMs * 0.8 + dt * 0.2;
+    }
+  }
+  lastRafFrameAt = tStart;
+  const fps = emaFrameMs > 0 ? Math.round(1000 / emaFrameMs) : 60;
+
+  if (typeof window !== 'undefined') {
+    const perfStats = {
+      fps,
+      frameMs: Math.round(emaFrameMs * 10) / 10,
+      totalMs: Math.round(totalMs * 100) / 100,
+      layoutMs: Math.round(layoutMs * 100) / 100,
+      domCacheMs: Math.round(domCacheMs * 100) / 100,
+      webglMs: Math.round(webglMs * 100) / 100,
+      proxyBlitMs: Math.round(proxyBlitMs * 100) / 100,
+      scrollLagMs: Math.round(scrollLagMs * 100) / 100,
+      dpr,
+      clusters: nextClusterBoxes.length
+    };
+    window.__LG_PERF__ = perfStats;
+    if (isPerfDebugEnabled()) {
+      updatePerfHud(perfStats);
+      if (totalMs > 16 && tEnd - lastPerfLogAt >= 500) {
+        lastPerfLogAt = tEnd;
+        console.log('[LG Perf]', perfStats);
       }
     }
   }
@@ -1281,6 +1363,7 @@ exports.attachGlobalStageListeners = function attachGlobalStageListeners() {
   let scrollRestTimer = null;
   const onScroll = (e) => {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    lastScrollEventAt = now;
     const target = e && e.target;
     if (
       target &&
@@ -1352,6 +1435,7 @@ exports.attachGlobalStageListeners = function attachGlobalStageListeners() {
   document.addEventListener('animationend', onAnimEnd, { passive: true });
 
   let lastAmbientTime = 0;
+  const ambientInterval = isMobileDevice() ? 33 : 0;
   const ambientTick = (timestamp) => {
     if (controllerRegistry.size > 0 && hasLiveBackgroundCanvas()) {
       let anyVisible = false;
@@ -1361,7 +1445,7 @@ exports.attachGlobalStageListeners = function attachGlobalStageListeners() {
           break;
         }
       }
-      if (anyVisible && timestamp - lastAmbientTime >= 33) {
+      if (anyVisible && (ambientInterval === 0 || timestamp - lastAmbientTime >= ambientInterval)) {
         lastAmbientTime = timestamp;
         stageDirty = true;
         scheduleStageRedraw(true);
