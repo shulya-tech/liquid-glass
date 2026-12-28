@@ -1330,12 +1330,7 @@ export function attachGlobalStageListeners() {
     window.visualViewport.addEventListener('resize', onResize, { passive: true });
   }
 
-  // Track hover, blur, CSS transitions & animations in elements near active glass clusters
-  const onPointerHover = (e) => {
-    if (controllerRegistry.size > 0 && isNearActiveCluster(e.target)) {
-      triggerAnimationWindow(350);
-    }
-  };
+  // Track CSS transitions & animations in elements near active glass clusters
   const onAnimStart = (e) => {
     if (controllerRegistry.size > 0 && isNearActiveCluster(e.target)) {
       activeTransitionCount++;
@@ -1351,8 +1346,6 @@ export function attachGlobalStageListeners() {
     }
   };
 
-  document.addEventListener('pointerover', onPointerHover, { passive: true });
-  document.addEventListener('pointerout', onPointerHover, { passive: true });
   document.addEventListener('transitionrun', onAnimStart, { passive: true });
   document.addEventListener('transitionstart', onAnimStart, { passive: true });
   document.addEventListener('transitionend', onAnimEnd, { passive: true });
