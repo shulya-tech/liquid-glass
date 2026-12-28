@@ -1194,12 +1194,17 @@ function renderAllActiveLenses() {
           top: c._anchorTop
         }));
         const primaryOpts = fixedClusters[0].options;
+        let layerMaxFrosted = 0;
+        for (let fi = 0; fi < fixedClusters.length; fi++) {
+          const f = (fixedClusters[fi].options && fixedClusters[fi].options.frosted) || 0;
+          if (f > layerMaxFrosted) layerMaxFrosted = f;
+        }
         layer.renderer.render({
           sourceCanvas: layerSourceCanvas,
           clusters: fixedClusters,
           options: {
             ...primaryOpts,
-            frosted: maxFrosted
+            frosted: layerMaxFrosted
           },
           dpr,
           sourceCanvasDirty: layerSourceDirty
@@ -1235,7 +1240,7 @@ function renderAllActiveLenses() {
             clusters: [c],
             options: {
               ...c.options,
-              frosted: maxFrosted
+              frosted: (c.options && c.options.frosted) || 0
             },
             dpr,
             sourceCanvasDirty: i === 0 ? layerSourceDirty : false

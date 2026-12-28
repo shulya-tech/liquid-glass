@@ -171,7 +171,7 @@ uniform vec4 u_tints[MAX_ELEMENTS];`;
     bgCol = sharpCol;
   }
 
-  mediump float outAlpha = edgeAlpha * max(gSample.a, clamp(activeTintA + dot(highlightCol, vec3(0.333)), 0.0, 1.0));
+  mediump float outAlpha = edgeAlpha * max(gSample.a, clamp(activeTintA + dot(highlightCol, vec3(0.333)), 0.0, 1.0)) * innerFeather;
   mediump float clearMode = 1.0 - step(0.001, u_frosted);
   mediump vec3 opticalTrans = bgCol * mix(vec3(1.0), mTint.rgb, activeTintA * 0.85) + mTint.rgb * (activeTintA * 0.15);
   mediump vec3 frostedMix = bgCol * invTA + mTint.rgb * activeTintA;
@@ -258,8 +258,14 @@ ${evalSceneBody}
   mediump float activeTintA = mTint.a;
   mediump float invTA = 1.0 - activeTintA;
 
-  if (d < -u_rim && u_frosted <= 0.001 && activeTintA <= 0.001) {
+  if (d <= -u_rim && u_frosted <= 0.001 && activeTintA <= 0.001) {
     discard;
+  }
+
+  mediump float innerFeather = 1.0;
+  if (u_frosted <= 0.001 && activeTintA <= 0.001) {
+    mediump float featherW = clamp(u_rim * 0.25, 3.0, 8.0);
+    innerFeather = smoothstep(-u_rim, -u_rim + featherW, d);
   }
 
   vec2 offset = vec2(0.0);
@@ -275,15 +281,15 @@ ${evalSceneBody}
     mediump vec4 lut = texture2D(u_lut, vec2((u * 255.0 + 0.5) / 256.0, 0.25));
     float gain = float(lut.r) * 3.0;
     mediump float sheen = lut.b * 32.0;
-    disp = float(lut.a) * 0.025;
+    disp = float(lut.a) * 0.025 * innerFeather;
 
     float maxShift = u_rim * 1.25;
     float rawShift = gain * (u_ior - 1.0) * u_height;
-    float shift = clamp(rawShift, -maxShift, maxShift);
+    float shift = clamp(rawShift, -maxShift, maxShift) * innerFeather;
     offset = -norm * slopeFactor * shift;
 
     if (norm.y < -0.2) {
-      topSheenVal = sheen * (-norm.y * slopeFactor);
+      topSheenVal = sheen * (-norm.y * slopeFactor) * innerFeather;
     }
   }
 
