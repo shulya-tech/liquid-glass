@@ -7,6 +7,7 @@
  */
 
 const { DEFAULT_FUSION_DISTANCE } = require('../core/options.cjs');
+const { isMobileDevice } = require('../core/dom.cjs');
 const { _B0, _B1, _B2 } = require('../tables.cjs');
 const { VS_SOURCE,
   DOWNSAMPLE_FS,
@@ -27,6 +28,7 @@ const WebGLGlassRenderer = exports.WebGLGlassRenderer = class WebGLGlassRenderer
       preserveDrawingBuffer: false,
       premultipliedAlpha: true,
       powerPreference: 'high-performance',
+      desynchronized: !isMobileDevice(),
       ...contextOptions
     };
 
@@ -36,6 +38,10 @@ const WebGLGlassRenderer = exports.WebGLGlassRenderer = class WebGLGlassRenderer
       canvas.getContext('experimental-webgl', opts);
 
     this.gl = tryContext(glOpts);
+    if (!this.gl && glOpts.desynchronized) {
+      const { desynchronized: _, ...fallbackOpts } = glOpts;
+      this.gl = tryContext(fallbackOpts);
+    }
 
     if (!this.gl) {
       throw new Error('WebGL not supported');

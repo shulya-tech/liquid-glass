@@ -615,6 +615,43 @@ export function paintDomSurfaces(
   }
   let belowCount = 0;
   let aboveCount = 0;
+  const hiddenAncCache = new Map();
+  const isHiddenByAncestor = (el) => {
+    let cur = el.parentElement;
+    const chain = [];
+    let hidden = false;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      if (hiddenAncCache.has(cur)) {
+        hidden = hiddenAncCache.get(cur);
+        break;
+      }
+      chain.push(cur);
+      const st = window.getComputedStyle(cur);
+      if (st.display === 'none' || parseFloat(st.opacity) === 0) {
+        hidden = true;
+        break;
+      }
+      const ov = st.overflow;
+      const ovX = st.overflowX;
+      const ovY = st.overflowY;
+      if (
+        ov === 'hidden' || ov === 'clip' ||
+        ovX === 'hidden' || ovX === 'clip' ||
+        ovY === 'hidden' || ovY === 'clip'
+      ) {
+        const ar = cur.getBoundingClientRect();
+        if (ar.width <= 0 || ar.height <= 0) {
+          hidden = true;
+          break;
+        }
+      }
+      cur = cur.parentElement;
+    }
+    for (let k = 0; k < chain.length; k++) {
+      hiddenAncCache.set(chain[k], hidden);
+    }
+    return hidden;
+  };
 
   for (let i = 0; i < allEls.length; i++) {
     const el = allEls[i];
@@ -639,6 +676,7 @@ export function paintDomSurfaces(
     if (style.display === 'none' || style.visibility === 'hidden') continue;
     const opacity = parseFloat(style.opacity);
     if (opacity === 0) continue;
+    if (isHiddenByAncestor(el)) continue;
 
     const elZ = parseInt(style.zIndex, 10);
     const effZ = Number.isNaN(elZ) ? 0 : elZ;

@@ -10,7 +10,8 @@ import {
   scheduleStageRedraw,
   attachGlobalStageListeners,
   observeControllerVisibility,
-  unobserveControllerVisibility
+  unobserveControllerVisibility,
+  cleanupControllerProxies
 } from './stage.js';
 
 let ctrlCounter = 0;
@@ -309,6 +310,7 @@ export class LiquidGlassController {
 
   destroy() {
     unobserveControllerVisibility(this);
+    cleanupControllerProxies(this);
     controllerRegistry.delete(this);
     if (this._ro) {
       this._ro.disconnect();

@@ -9,7 +9,6 @@ import {
   getDevicePixelRatio,
   hasLiveBackgroundCanvas,
   getRectDistance,
-  isMobileDevice,
   isIOSDevice
 } from './dom.mjs';
 import { renderDomSurfacesToCache, renderGlassSubtreesToCanvas } from './dom-cache.mjs';
@@ -110,21 +109,55 @@ const parentProxies = new Map();
 const selfProxies = new Map();
 const activeScrollContainers = new Map();
 
-function isStickyOrFixed(ctrl) {
-  if (!ctrl || !ctrl.element) return false;
-  if (ctrl._isStickyOrFixed !== undefined) return ctrl._isStickyOrFixed;
-  let cur = ctrl.element;
-  let found = false;
-  while (cur && cur !== document.body && cur !== document.documentElement) {
-    const pos = window.getComputedStyle(cur).position;
-    if (pos === 'sticky' || pos === 'fixed') {
-      found = true;
-      break;
-    }
-    cur = cur.parentElement;
+export function cleanupControllerProxies(ctrl) {
+  if (!ctrl) return;
+  const p = parentProxies.get(ctrl);
+  if (p) {
+    if (p.canvas && p.canvas.parentNode) p.canvas.parentNode.removeChild(p.canvas);
+    parentProxies.delete(ctrl);
   }
-  ctrl._isStickyOrFixed = found;
-  return found;
+  const s = selfProxies.get(ctrl);
+  if (s) {
+    if (s.canvas && s.canvas.parentNode) s.canvas.parentNode.removeChild(s.canvas);
+    selfProxies.delete(ctrl);
+  }
+}
+
+function blitClusterToProxy(proxy, c, sourceCanvas, bufW, bufH, dpr, renderedLowerItems) {
+  if (!proxy || !proxy.ctx) return;
+  const pw = proxy.canvas.width;
+  const ph = proxy.canvas.height;
+  const sx = Math.max(0, Math.round(c._boxLeft * dpr));
+  const sy = Math.max(0, Math.round(c._boxTop * dpr));
+  const dx = sx - Math.round(c._boxLeft * dpr);
+  const dy = sy - Math.round(c._boxTop * dpr);
+  const sw = Math.min(bufW - sx, pw - dx);
+  const sh = Math.min(bufH - sy, ph - dy);
+
+  if (dx === 0 && dy === 0 && sw === pw && sh === ph) {
+    proxy.ctx.globalCompositeOperation = 'copy';
+    proxy.ctx.drawImage(sourceCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
+    proxy.ctx.globalCompositeOperation = 'source-over';
+  } else {
+    proxy.ctx.clearRect(0, 0, pw, ph);
+    if (sw > 0 && sh > 0) {
+      proxy.ctx.drawImage(sourceCanvas, sx, sy, sw, sh, dx, dy, sw, sh);
+    }
+  }
+
+  renderedLowerItems.push({
+    canvas: proxy.canvas,
+    isProxy: true,
+    boxLeft: c._boxLeft,
+    boxTop: c._boxTop,
+    boxRight: c._boxRight,
+    boxBottom: c._boxBottom,
+    elemLeft: c._elemRect ? c._elemRect.left : c._boxLeft,
+    elemTop: c._elemRect ? c._elemRect.top : c._boxTop,
+    elemRight: c._elemRect ? c._elemRect.right : c._boxRight,
+    elemBottom: c._elemRect ? c._elemRect.bottom : c._boxBottom,
+    ctrls: c._ctrls
+  });
 }
 
 function ensureSelfProxy(ctrl, elemRect, boxLeft, boxTop, boxRight, boxBottom, dpr) {
@@ -187,7 +220,7 @@ function ensureOffscreenParentLayer(bufW, bufH) {
     canvas.height = bufH;
     let renderer = null;
     try {
-      renderer = new WebGLGlassRenderer(canvas, { preserveDrawingBuffer: true });
+      renderer = new WebGLGlassRenderer(canvas, { preserveDrawingBuffer: true, desynchronized: false });
     } catch {
       return null;
     }
@@ -958,19 +991,31 @@ function renderAllActiveLenses() {
     let layerSourceDirty = needsCapture;
     if (renderedLowerItems.length > 0) {
       const overlappingLower = [];
-      const higherBoxes = zClusters.map((c) => ({
-        left: c._boxLeft,
-        top: c._boxTop,
-        right: c._boxRight,
-        bottom: c._boxBottom
-      }));
+      const higherGlassBoxes = [];
+      for (let hi = 0; hi < zClusters.length; hi++) {
+        const hc = zClusters[hi];
+        const hPad = (hc.options && hc.options.rim) || 16;
+        for (let ei = 0; ei < hc.elements.length; ei++) {
+          const el = hc.elements[ei];
+          higherGlassBoxes.push({
+            left: el.x - hPad,
+            top: el.y - hPad,
+            right: el.x + el.w + hPad,
+            bottom: el.y + el.h + hPad
+          });
+        }
+      }
 
       for (let li = 0; li < renderedLowerItems.length; li++) {
         const lower = renderedLowerItems[li];
+        const lL = lower.elemLeft ?? lower.boxLeft;
+        const lT = lower.elemTop ?? lower.boxTop;
+        const lR = lower.elemRight ?? lower.boxRight;
+        const lB = lower.elemBottom ?? lower.boxBottom;
         let hits = false;
-        for (let hi = 0; hi < higherBoxes.length; hi++) {
-          const hb = higherBoxes[hi];
-          if (!(lower.boxRight <= hb.left || lower.boxLeft >= hb.right || lower.boxBottom <= hb.top || lower.boxTop >= hb.bottom)) {
+        for (let hi = 0; hi < higherGlassBoxes.length; hi++) {
+          const hb = higherGlassBoxes[hi];
+          if (!(lR <= hb.left || lL >= hb.right || lB <= hb.top || lT >= hb.bottom)) {
             hits = true;
             break;
           }
@@ -1022,7 +1067,7 @@ function renderAllActiveLenses() {
             bufH,
             scanMinY,
             scanMaxY,
-            higherBoxes
+            higherGlassBoxes
           );
         }
         layerSourceCanvas = layeredStageCanvas;
@@ -1082,6 +1127,10 @@ function renderAllActiveLenses() {
             boxTop: fc._boxTop,
             boxRight: fc._boxRight,
             boxBottom: fc._boxBottom,
+            elemLeft: fc._elemRect ? fc._elemRect.left : fc._boxLeft,
+            elemTop: fc._elemRect ? fc._elemRect.top : fc._boxTop,
+            elemRight: fc._elemRect ? fc._elemRect.right : fc._boxRight,
+            elemBottom: fc._elemRect ? fc._elemRect.bottom : fc._boxBottom,
             ctrls: fc._ctrls
           });
         }
@@ -1106,75 +1155,25 @@ function renderAllActiveLenses() {
             sourceCanvasDirty: i === 0 ? layerSourceDirty : false
           });
 
-          if (c._useSelfProxy && c._elemRect) {
-            const proxy = ensureSelfProxy(
-              c._ctrls[0],
-              c._elemRect,
-              c._boxLeft,
-              c._boxTop,
-              c._boxRight,
-              c._boxBottom,
-              dpr
-            );
-            if (!proxy || !proxy.ctx) continue;
-            const pw = proxy.canvas.width;
-            const ph = proxy.canvas.height;
-            proxy.ctx.clearRect(0, 0, pw, ph);
-
-            const sx = Math.max(0, Math.round(c._boxLeft * dpr));
-            const sy = Math.max(0, Math.round(c._boxTop * dpr));
-            const dx = sx - Math.round(c._boxLeft * dpr);
-            const dy = sy - Math.round(c._boxTop * dpr);
-            const sw = Math.min(bufW - sx, pw - dx);
-            const sh = Math.min(bufH - sy, ph - dy);
-            if (sw > 0 && sh > 0) {
-              proxy.ctx.drawImage(offscreen.canvas, sx, sy, sw, sh, dx, dy, sw, sh);
-            }
-
-            renderedLowerItems.push({
-              canvas: proxy.canvas,
-              isProxy: true,
-              boxLeft: c._boxLeft,
-              boxTop: c._boxTop,
-              boxRight: c._boxRight,
-              boxBottom: c._boxBottom,
-              ctrls: c._ctrls
-            });
-            continue;
-          }
-
-          const proxy = ensureParentProxy(
-            c._ctrls,
-            c._boxLeft,
-            c._boxTop,
-            c._boxRight,
-            c._boxBottom,
-            dpr
-          );
-          if (!proxy || !proxy.ctx) continue;
-          const pw = proxy.canvas.width;
-          const ph = proxy.canvas.height;
-          proxy.ctx.clearRect(0, 0, pw, ph);
-
-          const sx = Math.max(0, Math.round(c._boxLeft * dpr));
-          const sy = Math.max(0, Math.round(c._boxTop * dpr));
-          const dx = sx - Math.round(c._boxLeft * dpr);
-          const dy = sy - Math.round(c._boxTop * dpr);
-          const sw = Math.min(bufW - sx, pw - dx);
-          const sh = Math.min(bufH - sy, ph - dy);
-          if (sw > 0 && sh > 0) {
-            proxy.ctx.drawImage(offscreen.canvas, sx, sy, sw, sh, dx, dy, sw, sh);
-          }
-
-          renderedLowerItems.push({
-            canvas: proxy.canvas,
-            isProxy: true,
-            boxLeft: c._boxLeft,
-            boxTop: c._boxTop,
-            boxRight: c._boxRight,
-            boxBottom: c._boxBottom,
-            ctrls: c._ctrls
-          });
+          const proxy = c._useSelfProxy && c._elemRect
+            ? ensureSelfProxy(
+                c._ctrls[0],
+                c._elemRect,
+                c._boxLeft,
+                c._boxTop,
+                c._boxRight,
+                c._boxBottom,
+                dpr
+              )
+            : ensureParentProxy(
+                c._ctrls,
+                c._boxLeft,
+                c._boxTop,
+                c._boxRight,
+                c._boxBottom,
+                dpr
+              );
+          blitClusterToProxy(proxy, c, offscreen.canvas, bufW, bufH, dpr, renderedLowerItems);
         }
       }
     }
@@ -1274,9 +1273,8 @@ export function attachGlobalStageListeners() {
     window.addEventListener('load', onFullLoad, { once: true });
   }
 
-  const mobile = isMobileDevice();
+  const ios = isIOSDevice();
   let scrollRestTimer = null;
-  let scrollMicrotaskQueued = false;
   let lastMobileCacheAt = 0;
   const onScroll = (e) => {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -1293,7 +1291,7 @@ export function attachGlobalStageListeners() {
 
     for (const ctrl of controllerRegistry) ctrl.invalidateRect();
 
-    if (mobile) {
+    if (ios) {
       if (now - lastMobileCacheAt >= 100) {
         lastMobileCacheAt = now;
         domCacheDirty = true;
@@ -1321,8 +1319,6 @@ export function attachGlobalStageListeners() {
     for (const ctrl of controllerRegistry) {
       ctrl.invalidateRect();
       ctrl._clipAncestors = null;
-      ctrl._cssPosition = '';
-      ctrl._isStickyOrFixed = undefined;
     }
     cachedBodyBg = '';
     domCacheDirty = true;
@@ -1332,6 +1328,9 @@ export function attachGlobalStageListeners() {
 
   window.addEventListener('scroll', onScroll, { passive: true, capture: true });
   window.addEventListener('resize', onResize, { passive: true });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', onResize, { passive: true });
+  }
 
   // Track hover, blur, CSS transitions & animations in elements near active glass clusters
   const onPointerHover = (e) => {

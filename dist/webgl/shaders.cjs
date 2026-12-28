@@ -9,9 +9,6 @@ const MAX_CLUSTER_ELEMENTS = exports.MAX_CLUSTER_ELEMENTS = 24;
 
 const VS_SOURCE = exports.VS_SOURCE = `attribute vec2 a_pos; varying vec2 v_uv; void main(){ v_uv=a_pos*0.5+0.5; gl_Position=vec4(a_pos,0.0,1.0); }`;
 
-const VS_SOURCE_300 = exports.VS_SOURCE_300 = `#version 300 es
-in vec2 a_pos; out vec2 v_uv; void main(){ v_uv=a_pos*0.5+0.5; gl_Position=vec4(a_pos,0.0,1.0); }`;
-
 const DOWNSAMPLE_FS = exports.DOWNSAMPLE_FS = `#ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
 #else
@@ -26,29 +23,8 @@ precision mediump float;
 #endif
 varying vec2 v_uv; uniform sampler2D u_image; uniform vec2 u_dir; uniform vec4 u_k0; uniform vec4 u_k1; uniform vec4 u_k2; uniform vec4 u_k3; void main(){ mediump vec4 sum=texture2D(u_image,v_uv)*u_k0.y; vec2 o1=u_dir*u_k0.z; vec2 o2=u_dir*u_k1.x; vec2 o3=u_dir*u_k1.z; vec2 o4=u_dir*u_k2.x; vec2 o5=u_dir*u_k2.z; vec2 o6=u_dir*u_k3.x; vec2 o7=u_dir*u_k3.z; sum+=(texture2D(u_image,clamp(v_uv+o1,0.0,1.0))+texture2D(u_image,clamp(v_uv-o1,0.0,1.0)))*u_k0.w; sum+=(texture2D(u_image,clamp(v_uv+o2,0.0,1.0))+texture2D(u_image,clamp(v_uv-o2,0.0,1.0)))*u_k1.y; sum+=(texture2D(u_image,clamp(v_uv+o3,0.0,1.0))+texture2D(u_image,clamp(v_uv-o3,0.0,1.0)))*u_k1.w; sum+=(texture2D(u_image,clamp(v_uv+o4,0.0,1.0))+texture2D(u_image,clamp(v_uv-o4,0.0,1.0)))*u_k2.y; sum+=(texture2D(u_image,clamp(v_uv+o5,0.0,1.0))+texture2D(u_image,clamp(v_uv-o5,0.0,1.0)))*u_k2.w; sum+=(texture2D(u_image,clamp(v_uv+o6,0.0,1.0))+texture2D(u_image,clamp(v_uv-o6,0.0,1.0)))*u_k3.y; sum+=(texture2D(u_image,clamp(v_uv+o7,0.0,1.0))+texture2D(u_image,clamp(v_uv-o7,0.0,1.0)))*u_k3.w; gl_FragColor=sum; }`;
 
-const UPSAMPLE_FS = exports.UPSAMPLE_FS = `#ifdef GL_FRAGMENT_PRECISION_HIGH
-precision highp float;
-#else
-precision mediump float;
-#endif
-varying vec2 v_uv; uniform sampler2D u_image; uniform vec2 u_halfPixel; void main(){ vec2 d=u_halfPixel; mediump vec4 sum=texture2D(u_image,v_uv)*0.25; sum+=(texture2D(u_image,v_uv-vec2(d.x,0.0))+ texture2D(u_image,v_uv+vec2(d.x,0.0))+ texture2D(u_image,v_uv-vec2(0.0,d.y))+ texture2D(u_image,v_uv+vec2(0.0,d.y)))*0.125; sum+=(texture2D(u_image,v_uv+vec2(-d.x,-d.y))+ texture2D(u_image,v_uv+vec2(d.x,-d.y))+ texture2D(u_image,v_uv+vec2(-d.x,d.y))+ texture2D(u_image,v_uv+vec2(d.x,d.y)))*0.0625; gl_FragColor=sum; }`;
-
-function buildMainFragmentShader({ fused = true, bake = false } = {}) {
-  const tex2D = bake ? 'texture' : 'texture2D';
-  const header = bake
-    ? `#version 300 es
-#ifdef GL_FRAGMENT_PRECISION_HIGH
-precision highp float;
-#else
-precision mediump float;
-#endif
-
-#define MAX_ELEMENTS ${MAX_CLUSTER_ELEMENTS}
-
-in vec2 v_uv;
-layout(location = 0) out vec4 o_geo;
-layout(location = 1) out vec4 o_shade;`
-    : `#ifdef GL_FRAGMENT_PRECISION_HIGH
+function buildMainFragmentShader({ fused = true } = {}) {
+  const header = `#ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
 #else
 precision mediump float;
@@ -165,18 +141,9 @@ uniform vec4 u_tints[MAX_ELEMENTS];`;
     }
   }`;
 
-  const emptyOut = bake
-    ? `o_geo = vec4(0.0); o_shade = vec4(0.0); return;`
-    : `discard;`;
-
-  const shadowOut = bake
-    ? `o_geo = vec4(0.0, 0.0, 0.0, -shadow.a); o_shade = vec4(0.0); return;`
-    : `gl_FragColor=shadow;return;`;
-
-  const finalStage = bake
-    ? `  o_geo = vec4(offset / u_stageResolution, disp, edgeAlpha);
-  o_shade = vec4(mTint.rgb * activeTintA + highlightCol, invTA);`
-    : `vec2 baseP=p+offset; vec2 uvG=baseP/u_stageResolution; vec2 uvR=(p+offset*(1.0+disp))/u_stageResolution; vec2 uvB=(p+offset*(1.0-disp))/u_stageResolution; mediump vec4 gSample=${tex2D}(u_source,clamp(uvG,0.0,1.0)); mediump vec3 sharpCol; if(disp>0.0001){ sharpCol=vec3( ${tex2D}(u_source,clamp(uvR,0.0,1.0)).r, gSample.g, ${tex2D}(u_source,clamp(uvB,0.0,1.0)).b ); }else{ sharpCol=gSample.rgb; } mediump vec3 bgCol; if(u_frosted>0.001){ mediump vec3 blurCol; if(disp>0.0001){ blurCol=vec3( ${tex2D}(u_blur,clamp(uvR,0.0,1.0)).r, ${tex2D}(u_blur,clamp(uvG,0.0,1.0)).g, ${tex2D}(u_blur,clamp(uvB,0.0,1.0)).b ); }else{ blurCol=${tex2D}(u_blur,clamp(uvG,0.0,1.0)).rgb; } bgCol=mix(sharpCol,blurCol,clamp(u_frosted,0.0,1.0)); }else{ bgCol=sharpCol; } mediump float outAlpha=edgeAlpha*max(gSample.a,clamp(activeTintA+dot(highlightCol,vec3(0.333)),0.0,1.0)); mediump float clearMode=1.0-step(0.001,u_frosted); mediump vec3 opticalTrans=bgCol*mix(vec3(1.0),mTint.rgb,activeTintA*0.85)+mTint.rgb*(activeTintA*0.15); mediump vec3 frostedMix=bgCol*invTA+mTint.rgb*activeTintA; mediump vec3 finalRgb=mix(frostedMix,opticalTrans,clearMode)+highlightCol; mediump vec3 clampedRgb=clamp(finalRgb,0.0,1.0); gl_FragColor=vec4(clampedRgb*outAlpha,outAlpha);`;
+  const emptyOut = 'discard;';
+  const shadowOut = 'gl_FragColor = shadow; return;';
+  const finalStage = `vec2 baseP=p+offset; vec2 uvG=baseP/u_stageResolution; vec2 uvR=(p+offset*(1.0+disp))/u_stageResolution; vec2 uvB=(p+offset*(1.0-disp))/u_stageResolution; mediump vec4 gSample=texture2D(u_source,clamp(uvG,0.0,1.0)); mediump vec3 sharpCol; if(disp>0.0001){ sharpCol=vec3( texture2D(u_source,clamp(uvR,0.0,1.0)).r, gSample.g, texture2D(u_source,clamp(uvB,0.0,1.0)).b ); }else{ sharpCol=gSample.rgb; } mediump vec3 bgCol; if(u_frosted>0.001){ mediump vec3 blurCol; if(disp>0.0001){ blurCol=vec3( texture2D(u_blur,clamp(uvR,0.0,1.0)).r, texture2D(u_blur,clamp(uvG,0.0,1.0)).g, texture2D(u_blur,clamp(uvB,0.0,1.0)).b ); }else{ blurCol=texture2D(u_blur,clamp(uvG,0.0,1.0)).rgb; } bgCol=mix(sharpCol,blurCol,clamp(u_frosted,0.0,1.0)); }else{ bgCol=sharpCol; } mediump float outAlpha=edgeAlpha*max(gSample.a,clamp(activeTintA+dot(highlightCol,vec3(0.333)),0.0,1.0)); mediump float clearMode=1.0-step(0.001,u_frosted); mediump vec3 opticalTrans=bgCol*mix(vec3(1.0),mTint.rgb,activeTintA*0.85)+mTint.rgb*(activeTintA*0.15); mediump vec3 frostedMix=bgCol*invTA+mTint.rgb*activeTintA; mediump vec3 finalRgb=mix(frostedMix,opticalTrans,clearMode)+highlightCol; mediump vec3 clampedRgb=clamp(finalRgb,0.0,1.0); gl_FragColor=vec4(clampedRgb*outAlpha,outAlpha);`;
 
   return `${header}
 ${uniforms}
@@ -212,7 +179,7 @@ ${mapSceneBody}
 mediump float shadowLookup(float d, float blur) {
   float sigma = max(0.5, blur * 0.5);
   float u = clamp((d / sigma + 5.0) * 0.1, 0.0, 1.0);
-  return ${tex2D}(u_lut, vec2((u * 255.0 + 0.5) / 256.0, 0.75)).r;
+  return texture2D(u_lut, vec2((u * 255.0 + 0.5) / 256.0, 0.75)).r;
 }
 
 mediump vec4 calcDropShadow(vec2 p, float d, vec2 grad) {
@@ -271,7 +238,7 @@ ${evalSceneBody}
 
   if (d < 0.0 && -d < u_rim) {
     float u = -d / max(u_rim, 1.0);
-    mediump vec4 lut = ${tex2D}(u_lut, vec2((u * 255.0 + 0.5) / 256.0, 0.25));
+    mediump vec4 lut = texture2D(u_lut, vec2((u * 255.0 + 0.5) / 256.0, 0.25));
     float gain = float(lut.r) * 3.0;
     mediump float sheen = lut.b * 32.0;
     disp = float(lut.a) * 0.025;
@@ -290,7 +257,7 @@ ${evalSceneBody}
   float absD = abs(d);
   if (absD < 3.0) {
     float gPos = absD * 0.33;
-    mediump vec4 gLut = ${tex2D}(u_lut, vec2((gPos * 255.0 + 0.5) / 256.0, 0.25));
+    mediump vec4 gLut = texture2D(u_lut, vec2((gPos * 255.0 + 0.5) / 256.0, 0.25));
     glintVal = gLut.g * 255.0 * slopeFactor;
   }
 
@@ -308,84 +275,6 @@ ${finalStage}
 `;
 }
 
-const FS_SOURCE = exports.FS_SOURCE = buildMainFragmentShader({ fused: true, bake: false });
-const FS_SOURCE_UNFUSED = exports.FS_SOURCE_UNFUSED = buildMainFragmentShader({ fused: false, bake: false });
+const FS_SOURCE = exports.FS_SOURCE = buildMainFragmentShader({ fused: true });
+const FS_SOURCE_UNFUSED = exports.FS_SOURCE_UNFUSED = buildMainFragmentShader({ fused: false });
 const FS_SOURCE_FUSED = exports.FS_SOURCE_FUSED = FS_SOURCE;
-const BAKE_FS_UNFUSED = exports.BAKE_FS_UNFUSED = buildMainFragmentShader({ fused: false, bake: true });
-const BAKE_FS_FUSED = exports.BAKE_FS_FUSED = buildMainFragmentShader({ fused: true, bake: true });
-
-const COMPOSITE_FS = exports.COMPOSITE_FS = `#version 300 es
-#ifdef GL_FRAGMENT_PRECISION_HIGH
-precision highp float;
-#else
-precision mediump float;
-#endif
-
-in vec2 v_uv;
-uniform vec2 u_resolution;
-uniform vec2 u_areaOrigin;
-uniform vec2 u_stageResolution;
-uniform sampler2D u_source;
-uniform sampler2D u_blur;
-uniform sampler2D u_geoTex;
-uniform sampler2D u_shadeTex;
-uniform float u_frosted;
-
-out vec4 o_fragColor;
-
-void main() {
-  vec4 geo = texture(u_geoTex, v_uv);
-  if (geo.a < 0.0) {
-    o_fragColor = vec4(0.0, 0.0, 0.0, -geo.a);
-    return;
-  }
-  if (geo.a <= 0.0001) {
-    o_fragColor = vec4(0.0);
-    return;
-  }
-
-  vec2 p_local = vec2(gl_FragCoord.x, u_resolution.y - gl_FragCoord.y);
-  vec2 baseUv = (u_areaOrigin + p_local) / u_stageResolution;
-  vec2 uvOffset = geo.xy;
-  float disp = geo.z;
-  mediump float edgeAlpha = geo.a;
-
-  vec2 uvG = baseUv + uvOffset;
-  mediump vec3 sharpCol;
-  if (disp > 0.0001) {
-    vec2 uvR = baseUv + uvOffset * (1.0 + disp);
-    vec2 uvB = baseUv + uvOffset * (1.0 - disp);
-    sharpCol = vec3(
-      texture(u_source, clamp(uvR, 0.0, 1.0)).r,
-      texture(u_source, clamp(uvG, 0.0, 1.0)).g,
-      texture(u_source, clamp(uvB, 0.0, 1.0)).b
-    );
-  } else {
-    sharpCol = texture(u_source, clamp(uvG, 0.0, 1.0)).rgb;
-  }
-
-  mediump vec3 bgCol;
-  if (u_frosted > 0.001) {
-    mediump vec3 blurCol;
-    if (disp > 0.0001) {
-      vec2 uvR = baseUv + uvOffset * (1.0 + disp);
-      vec2 uvB = baseUv + uvOffset * (1.0 - disp);
-      blurCol = vec3(
-        texture(u_blur, clamp(uvR, 0.0, 1.0)).r,
-        texture(u_blur, clamp(uvG, 0.0, 1.0)).g,
-        texture(u_blur, clamp(uvB, 0.0, 1.0)).b
-      );
-    } else {
-      blurCol = texture(u_blur, clamp(uvG, 0.0, 1.0)).rgb;
-    }
-    bgCol = mix(sharpCol, blurCol, clamp(u_frosted, 0.0, 1.0));
-  } else {
-    bgCol = sharpCol;
-  }
-
-  mediump vec4 shade = texture(u_shadeTex, v_uv);
-  mediump vec3 finalRgb = bgCol * shade.a + shade.rgb;
-  mediump vec3 clampedRgb = clamp(finalRgb, 0.0, 1.0);
-  o_fragColor = vec4(clampedRgb * edgeAlpha, edgeAlpha);
-}
-`;

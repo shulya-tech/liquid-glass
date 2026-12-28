@@ -9,7 +9,8 @@ const { controllerRegistry,
   scheduleStageRedraw,
   attachGlobalStageListeners,
   observeControllerVisibility,
-  unobserveControllerVisibility } = require('./stage.cjs');
+  unobserveControllerVisibility,
+  cleanupControllerProxies } = require('./stage.cjs');
 
 let ctrlCounter = 0;
 
@@ -307,6 +308,7 @@ const LiquidGlassController = exports.LiquidGlassController = class LiquidGlassC
 
   destroy() {
     unobserveControllerVisibility(this);
+    cleanupControllerProxies(this);
     controllerRegistry.delete(this);
     if (this._ro) {
       this._ro.disconnect();
