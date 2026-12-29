@@ -127,7 +127,7 @@ exports.cleanupControllerProxies = function cleanupControllerProxies(ctrl) {
   }
 }
 
-function blitClusterToProxy(proxy, c, sourceCanvas, bufW, bufH, dpr, renderedLowerItems) {
+function blitClusterToProxy(proxy, c, sourceCanvas, bufW, bufH, dpr, renderedLowerItems, zIndex = 0) {
   if (!proxy || !proxy.ctx) return;
   const pw = proxy.canvas.width;
   const ph = proxy.canvas.height;
@@ -154,8 +154,66 @@ function blitClusterToProxy(proxy, c, sourceCanvas, bufW, bufH, dpr, renderedLow
     elemTop: c._elemRect ? c._elemRect.top : c._boxTop,
     elemRight: c._elemRect ? c._elemRect.right : c._boxRight,
     elemBottom: c._elemRect ? c._elemRect.bottom : c._boxBottom,
+    zIndex,
     ctrls: c._ctrls
   });
+}
+
+function trimHoleAgainstNeighbor(hole, nL, nT, nR, nB) {
+  if (nR <= hole.l || nL >= hole.r || nB <= hole.t || nT >= hole.b) return true;
+  let bestArea = 0;
+  let bestEdge = 0;
+  let bestVal = 0;
+  const h = hole.b - hole.t;
+  const w = hole.r - hole.l;
+  if (nL > hole.l) {
+    const a = (nL - hole.l) * h;
+    if (a > bestArea) { bestArea = a; bestEdge = 1; bestVal = nL; }
+  }
+  if (nR < hole.r) {
+    const a = (hole.r - nR) * h;
+    if (a > bestArea) { bestArea = a; bestEdge = 2; bestVal = nR; }
+  }
+  if (nT > hole.t) {
+    const a = w * (nT - hole.t);
+    if (a > bestArea) { bestArea = a; bestEdge = 3; bestVal = nT; }
+  }
+  if (nB < hole.b) {
+    const a = w * (hole.b - nB);
+    if (a > bestArea) { bestArea = a; bestEdge = 4; bestVal = nB; }
+  }
+  if (bestEdge === 0) return false;
+  if (bestEdge === 1) hole.r = bestVal;
+  else if (bestEdge === 2) hole.l = bestVal;
+  else if (bestEdge === 3) hole.b = bestVal;
+  else if (bestEdge === 4) hole.t = bestVal;
+  return hole.r - hole.l > 4 && hole.b - hole.t > 4;
+}
+
+function subtractHolesFromBox(bL, bT, bR, bB, holes) {
+  let rects = [{ l: bL, t: bT, r: bR, b: bB }];
+  for (let hi = 0; hi < holes.length; hi++) {
+    const h = holes[hi];
+    const next = [];
+    for (let ri = 0; ri < rects.length; ri++) {
+      const r = rects[ri];
+      if (h.r <= r.l || h.l >= r.r || h.b <= r.t || h.t >= r.b) {
+        next.push(r);
+        continue;
+      }
+      const cL = Math.max(r.l, h.l);
+      const cR = Math.min(r.r, h.r);
+      const cT = Math.max(r.t, h.t);
+      const cB = Math.min(r.b, h.b);
+      if (cT > r.t) next.push({ l: r.l, t: r.t, r: r.r, b: cT });
+      if (r.b > cB) next.push({ l: r.l, t: cB, r: r.r, b: r.b });
+      if (cL > r.l) next.push({ l: r.l, t: cT, r: cL, b: cB });
+      if (r.r > cR) next.push({ l: cR, t: cT, r: r.r, b: cB });
+    }
+    rects = next;
+    if (rects.length === 0) break;
+  }
+  return rects;
 }
 
 function ensureSelfProxy(ctrl, elemRect, boxLeft, boxTop, boxRight, boxBottom, dpr) {
@@ -937,26 +995,51 @@ function renderAllActiveLenses() {
       }
     }
     if (groupDomPad > maxDomPad) maxDomPad = groupDomPad;
-    const isHollowClear =
-      group.length === 1 &&
-      (primaryCtrl.options.frosted || 0) <= 0 &&
-      (!primaryCtrl._tint || primaryCtrl._tint[3] <= 0.001);
+    let isHollowClear = true;
+    for (let gi = 0; gi < group.length; gi++) {
+      const gc = group[gi].ctrl;
+      if ((gc.options.frosted || 0) > 0 || (gc._tint && gc._tint[3] > 0.001)) {
+        isHollowClear = false;
+        break;
+      }
+    }
 
     if (isHollowClear) {
-      const elR = group[0].rect;
-      const rimPad = (primaryCtrl.options.rim || 16) + 4;
-      const inset = Math.max(rimPad, primaryCtrl._getRadius() || 0);
-      const inL = elR.left + inset;
-      const inR = elR.right - inset;
-      const inT = elR.top + inset;
-      const inB = elR.bottom - inset;
-      if (inR > inL + 4 && inB > inT + 4) {
-        nextDomCaptureBoxes.push(
-          { left: boxLeft, top: boxTop, right: boxRight, bottom: Math.min(boxBottom, inT), pad: groupDomPad },
-          { left: boxLeft, top: Math.max(boxTop, inB), right: boxRight, bottom: boxBottom, pad: groupDomPad },
-          { left: boxLeft, top: Math.max(boxTop, inT), right: Math.min(boxRight, inL), bottom: Math.min(boxBottom, inB), pad: groupDomPad },
-          { left: Math.max(boxLeft, inR), top: Math.max(boxTop, inT), right: boxRight, bottom: Math.min(boxBottom, inB), pad: groupDomPad }
-        );
+      const holes = [];
+      const fusionPad = group.length > 1 ? easedFusionSpan * 0.72 : 0;
+      for (let gi = 0; gi < group.length; gi++) {
+        const gItem = group[gi];
+        const gc = gItem.ctrl;
+        const elR = gItem.rect;
+        const rimPad = (gc.options.rim || 16) + 4;
+        const inset = Math.max(rimPad, gc._getRadius() || 0);
+        const hole = {
+          l: elR.left + inset,
+          t: elR.top + inset,
+          r: elR.right - inset,
+          b: elR.bottom - inset
+        };
+        if (hole.r <= hole.l + 4 || hole.b <= hole.t + 4) continue;
+        let valid = true;
+        if (group.length > 1) {
+          for (let gj = 0; gj < group.length; gj++) {
+            if (gi === gj) continue;
+            const nR = group[gj].rect;
+            const nPad = fusionPad + ((group[gj].ctrl.options.rim || 16) + 4);
+            if (!trimHoleAgainstNeighbor(hole, nR.left - nPad, nR.top - nPad, nR.right + nPad, nR.bottom + nPad)) {
+              valid = false;
+              break;
+            }
+          }
+        }
+        if (valid) holes.push(hole);
+      }
+      if (holes.length > 0) {
+        const subRects = subtractHolesFromBox(boxLeft, boxTop, boxRight, boxBottom, holes);
+        for (let si = 0; si < subRects.length; si++) {
+          const sr = subRects[si];
+          nextDomCaptureBoxes.push({ left: sr.l, top: sr.t, right: sr.r, bottom: sr.b, pad: groupDomPad });
+        }
       } else {
         nextDomCaptureBoxes.push({ left: boxLeft, top: boxTop, right: boxRight, bottom: boxBottom, pad: groupDomPad });
       }
@@ -1121,40 +1204,58 @@ function renderAllActiveLenses() {
         layeredStageCtx.clearRect(0, 0, bufW, bufH);
         layeredStageCtx.drawImage(activeSourceCanvas, 0, 0);
 
-        const lowerRoots = [];
-        for (let oi = 0; oi < overlappingLower.length; oi++) {
-          const lower = overlappingLower[oi];
-          if (lower.canvas) {
+        const flushLowerGroup = (groupCanvases, groupRoots) => {
+          const drawnNonProxy = new Set();
+          for (let gi = 0; gi < groupCanvases.length; gi++) {
+            const lower = groupCanvases[gi];
+            if (!lower.canvas) continue;
             if (lower.isProxy) {
               layeredStageCtx.drawImage(
                 lower.canvas,
                 Math.round(lower.boxLeft * dpr),
                 Math.round(lower.boxTop * dpr)
               );
-            } else {
+            } else if (!drawnNonProxy.has(lower.canvas)) {
+              drawnNonProxy.add(lower.canvas);
               layeredStageCtx.drawImage(lower.canvas, 0, 0);
             }
           }
+          if (groupRoots.length > 0) {
+            renderGlassSubtreesToCanvas(
+              layeredStageCanvas,
+              layeredStageCtx,
+              groupRoots,
+              dpr,
+              vw,
+              vh,
+              bufW,
+              bufH,
+              scanMinY,
+              scanMaxY,
+              higherGlassBoxes
+            );
+          }
+        };
+
+        let curGroupZ = null;
+        let groupCanvases = [];
+        let groupRoots = [];
+        for (let oi = 0; oi < overlappingLower.length; oi++) {
+          const lower = overlappingLower[oi];
+          if (curGroupZ !== null && lower.zIndex !== curGroupZ) {
+            flushLowerGroup(groupCanvases, groupRoots);
+            groupCanvases = [];
+            groupRoots = [];
+          }
+          curGroupZ = lower.zIndex;
+          groupCanvases.push(lower);
           for (let ci = 0; ci < lower.ctrls.length; ci++) {
             const lc = lower.ctrls[ci];
-            if (lc && lc.element) lowerRoots.push(lc.element);
+            if (lc && lc.element) groupRoots.push(lc.element);
           }
         }
-
-        if (lowerRoots.length > 0) {
-          renderGlassSubtreesToCanvas(
-            layeredStageCanvas,
-            layeredStageCtx,
-            lowerRoots,
-            dpr,
-            vw,
-            vh,
-            bufW,
-            bufH,
-            scanMinY,
-            scanMaxY,
-            higherGlassBoxes
-          );
+        if (groupCanvases.length > 0) {
+          flushLowerGroup(groupCanvases, groupRoots);
         }
         layerSourceCanvas = layeredStageCanvas;
         layerSourceDirty = true;
@@ -1222,6 +1323,7 @@ function renderAllActiveLenses() {
             elemTop: fc._elemRect ? fc._elemRect.top : fc._boxTop,
             elemRight: fc._elemRect ? fc._elemRect.right : fc._boxRight,
             elemBottom: fc._elemRect ? fc._elemRect.bottom : fc._boxBottom,
+            zIndex,
             ctrls: fc._ctrls
           });
         }
@@ -1264,7 +1366,7 @@ function renderAllActiveLenses() {
                 c._boxBottom,
                 dpr
               );
-          blitClusterToProxy(proxy, c, offscreen.canvas, bufW, bufH, dpr, renderedLowerItems);
+          blitClusterToProxy(proxy, c, offscreen.canvas, bufW, bufH, dpr, renderedLowerItems, zIndex);
         }
       }
     }

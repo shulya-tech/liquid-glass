@@ -287,56 +287,116 @@ export class WebGLGlassRenderer {
     gl.uniform4fv(locs.uParams, this._paramsBuf);
     gl.uniform4fv(locs.uTints, this._tintsBuf);
 
-    if (
-      !cluster.hasFused &&
-      count === 1 &&
-      clusterFrosted <= 0 &&
-      (cElements[0].tint ? cElements[0].tint[3] : 0) <= 0.001
-    ) {
-      const el = cElements[0];
-      const radPx = Math.min((el.borderRadius || 0) * dpr, el.w * 0.5 * dpr, el.h * 0.5 * dpr);
-      const insetPx = Math.max(rimPx, radPx) + 2.0 * dpr;
-      const inL = el.x * dpr + insetPx;
-      const inR = (el.x + el.w) * dpr - insetPx;
-      const inT = el.y * dpr + insetPx;
-      const inB = (el.y + el.h) * dpr - insetPx;
-      if (inR > inL + 4.0 && inB > inT + 4.0) {
-        const boxL = cluster.scissorX;
-        const boxR = cluster.scissorX + cluster.scissorW;
-        const boxB = h - cluster.scissorY;
-        const boxT = boxB - cluster.scissorH;
-        this._drawHollowFrame(locs.aPos, w, h, boxL, boxT, boxR, boxB, inL, inT, inR, inB);
+    let allUntinted = clusterFrosted <= 0;
+    if (allUntinted) {
+      for (let i = 0; i < count; i++) {
+        const t = cElements[i].tint;
+        if (t && t[3] > 0.001) {
+          allUntinted = false;
+          break;
+        }
+      }
+    }
+
+    if (allUntinted && count >= 1) {
+      const boxL = cluster.scissorX;
+      const boxR = cluster.scissorX + cluster.scissorW;
+      const boxB = h - cluster.scissorY;
+      const boxT = boxB - cluster.scissorH;
+      const holes = [];
+      const fusionPadPx = count > 1 && cluster.hasFused ? fusionSpan * 0.72 : 0;
+      for (let i = 0; i < count; i++) {
+        const el = cElements[i];
+        const radPx = Math.min((el.borderRadius || 0) * dpr, el.w * 0.5 * dpr, el.h * 0.5 * dpr);
+        const insetPx = Math.max(rimPx, radPx) + 2.0 * dpr;
+        const hole = {
+          l: el.x * dpr + insetPx,
+          t: el.y * dpr + insetPx,
+          r: (el.x + el.w) * dpr - insetPx,
+          b: (el.y + el.h) * dpr - insetPx
+        };
+        if (hole.r <= hole.l + 4.0 || hole.b <= hole.t + 4.0) continue;
+        let valid = true;
+        if (count > 1 && fusionPadPx > 0.001) {
+          const nPad = fusionPadPx + rimPx + 2.0 * dpr;
+          for (let j = 0; j < count; j++) {
+            if (i === j) continue;
+            const nb = cElements[j];
+            const nL = nb.x * dpr - nPad;
+            const nT = nb.y * dpr - nPad;
+            const nR = (nb.x + nb.w) * dpr + nPad;
+            const nB = (nb.y + nb.h) * dpr + nPad;
+            if (nR <= hole.l || nL >= hole.r || nB <= hole.t || nT >= hole.b) continue;
+            let bestArea = 0, bestEdge = 0, bestVal = 0;
+            const hw = hole.r - hole.l, hh = hole.b - hole.t;
+            if (nL > hole.l && (nL - hole.l) * hh > bestArea) { bestArea = (nL - hole.l) * hh; bestEdge = 1; bestVal = nL; }
+            if (nR < hole.r && (hole.r - nR) * hh > bestArea) { bestArea = (hole.r - nR) * hh; bestEdge = 2; bestVal = nR; }
+            if (nT > hole.t && hw * (nT - hole.t) > bestArea) { bestArea = hw * (nT - hole.t); bestEdge = 3; bestVal = nT; }
+            if (nB < hole.b && hw * (hole.b - nB) > bestArea) { bestArea = hw * (hole.b - nB); bestEdge = 4; bestVal = nB; }
+            if (bestEdge === 0) { valid = false; break; }
+            if (bestEdge === 1) hole.r = bestVal;
+            else if (bestEdge === 2) hole.l = bestVal;
+            else if (bestEdge === 3) hole.b = bestVal;
+            else hole.t = bestVal;
+            if (hole.r <= hole.l + 4.0 || hole.b <= hole.t + 4.0) { valid = false; break; }
+          }
+        }
+        if (valid) holes.push(hole);
+      }
+      if (holes.length > 0) {
+        this._drawDisjointHollowRects(locs.aPos, w, h, boxL, boxT, boxR, boxB, holes);
         return;
       }
     }
     this._drawQuad(locs.aPos);
   }
 
-  _drawHollowFrame(aPos, w, h, bL, bT, bR, bB, iL, iT, iR, iB) {
+  _drawDisjointHollowRects(aPos, w, h, bL, bT, bR, bB, holes) {
     const gl = this.gl;
+    let rects = [{ l: bL, t: bT, r: bR, b: bB }];
+    for (let hi = 0; hi < holes.length; hi++) {
+      const hole = holes[hi];
+      const next = [];
+      for (let ri = 0; ri < rects.length; ri++) {
+        const r = rects[ri];
+        if (hole.r <= r.l || hole.l >= r.r || hole.b <= r.t || hole.t >= r.b) {
+          next.push(r);
+          continue;
+        }
+        const cL = Math.max(r.l, hole.l);
+        const cR = Math.min(r.r, hole.r);
+        const cT = Math.max(r.t, hole.t);
+        const cB = Math.min(r.b, hole.b);
+        if (cT > r.t) next.push({ l: r.l, t: r.t, r: r.r, b: cT });
+        if (r.b > cB) next.push({ l: r.l, t: cB, r: r.r, b: r.b });
+        if (cL > r.l) next.push({ l: r.l, t: cT, r: cL, b: cB });
+        if (r.r > cR) next.push({ l: cR, t: cT, r: r.r, b: cB });
+      }
+      rects = next;
+      if (rects.length === 0) break;
+    }
+    if (rects.length === 0) return;
+
+    const neededFloats = rects.length * 12;
+    if (this._hollowVerts.length < neededFloats) {
+      this._hollowVerts = new Float32Array(neededFloats);
+    }
     const v = this._hollowVerts;
     let idx = 0;
-    const pushRect = (x0, y0, x1, y1) => {
-      if (x1 <= x0 || y1 <= y0) return;
-      const nx0 = (x0 / w) * 2.0 - 1.0;
-      const nx1 = (x1 / w) * 2.0 - 1.0;
-      const ny0 = 1.0 - (y0 / h) * 2.0;
-      const ny1 = 1.0 - (y1 / h) * 2.0;
+    for (let i = 0; i < rects.length; i++) {
+      const r = rects[i];
+      if (r.r <= r.l || r.b <= r.t) continue;
+      const nx0 = (r.l / w) * 2.0 - 1.0;
+      const nx1 = (r.r / w) * 2.0 - 1.0;
+      const ny0 = 1.0 - (r.t / h) * 2.0;
+      const ny1 = 1.0 - (r.b / h) * 2.0;
       v[idx++] = nx0; v[idx++] = ny0;
       v[idx++] = nx1; v[idx++] = ny0;
       v[idx++] = nx0; v[idx++] = ny1;
       v[idx++] = nx1; v[idx++] = ny0;
       v[idx++] = nx1; v[idx++] = ny1;
       v[idx++] = nx0; v[idx++] = ny1;
-    };
-    const cL = Math.max(bL, iL);
-    const cR = Math.min(bR, iR);
-    const cT = Math.max(bT, iT);
-    const cB = Math.min(bB, iB);
-    pushRect(bL, bT, bR, cT);
-    pushRect(bL, cB, bR, bB);
-    pushRect(bL, cT, cL, cB);
-    pushRect(cR, cT, bR, cB);
+    }
     if (idx === 0) return;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.hollowBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, v.subarray(0, idx), gl.DYNAMIC_DRAW);
@@ -443,6 +503,8 @@ export class WebGLGlassRenderer {
       for (let i = 0; i < clusterList.length; i++) {
         const c = clusterList[i];
         if (c.scissorW <= 0 || c.scissorH <= 0) continue;
+        const cf = (c.options && typeof c.options.frosted === 'number') ? c.options.frosted : frosted;
+        if (cf <= 0) continue;
         const x0 = Math.max(0, Math.floor(c.scissorX * 0.5) - padH);
         const y0 = Math.max(0, hh - Math.ceil((c.scissorY + c.scissorH) * 0.5) - padH);
         const x1 = Math.min(hw, Math.ceil((c.scissorX + c.scissorW) * 0.5) + padH);

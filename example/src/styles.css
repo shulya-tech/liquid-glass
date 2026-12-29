@@ -8,21 +8,79 @@
 
 html,
 body {
-  position: fixed;
-  inset: 0;
   width: 100%;
-  height: 100%;
-  overflow: hidden;
+  min-height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
   background: #ebedf2;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", sans-serif;
   user-select: none;
   -webkit-user-select: none;
-  touch-action: none;
+  touch-action: pan-y;
 }
 
 #root {
   width: 100%;
-  height: 100%;
+  min-height: 100%;
+}
+
+.hero-stage {
+  position: relative;
+  width: 100%;
+  height: 100vh;
+  min-height: 600px;
+}
+
+.scroll-showcase {
+  position: relative;
+  z-index: 10;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 48px 24px 140px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 24px;
+}
+
+.showcase-card {
+  position: relative;
+  padding: 28px 24px;
+  border-radius: 24px;
+  min-height: 180px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  color: #1c1c1e;
+}
+
+.showcase-card-content {
+  position: relative;
+  z-index: 10;
+}
+
+.showcase-card h3 {
+  font-size: 18px;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+
+.showcase-card p {
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: #48484a;
+}
+
+.showcase-badge {
+  position: relative;
+  z-index: 10;
+  display: inline-block;
+  align-self: flex-start;
+  margin-top: 16px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #ffffff;
 }
 
 .stage-canvas {
