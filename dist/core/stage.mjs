@@ -246,12 +246,10 @@ function ensureSelfProxy(ctrl, elemRect, boxLeft, boxTop, boxRight, boxBottom, d
     el.insertBefore(proxy.canvas, el.firstChild);
   }
 
-  const scaleX = el.offsetWidth > 0 ? elemRect.width / el.offsetWidth : 1;
-  const scaleY = el.offsetHeight > 0 ? elemRect.height / el.offsetHeight : 1;
-  const localLeft = (boxLeft - elemRect.left) / scaleX - el.clientLeft;
-  const localTop = (boxTop - elemRect.top) / scaleY - el.clientTop;
-  const cssW = Math.max(1, (boxRight - boxLeft) / scaleX);
-  const cssH = Math.max(1, (boxBottom - boxTop) / scaleY);
+  const localLeft = boxLeft - elemRect.left - el.clientLeft;
+  const localTop = boxTop - elemRect.top - el.clientTop;
+  const cssW = Math.max(1, boxRight - boxLeft);
+  const cssH = Math.max(1, boxBottom - boxTop);
   const pw = Math.max(1, Math.round(cssW * dpr));
   const ph = Math.max(1, Math.round(cssH * dpr));
   if (proxy.canvas.width !== pw || proxy.canvas.height !== ph) {

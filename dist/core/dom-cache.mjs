@@ -298,12 +298,20 @@ function drawImageElement(ctx, img, r, style) {
     if (posParts.length >= 1) {
       if (posParts[0] === 'left') posX = 0;
       else if (posParts[0] === 'right') posX = 1;
-      else if (posParts[0].endsWith('%')) posX = (parseFloat(posParts[0]) || 50) / 100;
+      else if (posParts[0] === 'center') posX = 0.5;
+      else if (posParts[0].endsWith('%')) {
+        const v = parseFloat(posParts[0]);
+        if (!Number.isNaN(v)) posX = v / 100;
+      }
     }
     if (posParts.length >= 2) {
       if (posParts[1] === 'top') posY = 0;
       else if (posParts[1] === 'bottom') posY = 1;
-      else if (posParts[1].endsWith('%')) posY = (parseFloat(posParts[1]) || 50) / 100;
+      else if (posParts[1] === 'center') posY = 0.5;
+      else if (posParts[1].endsWith('%')) {
+        const v = parseFloat(posParts[1]);
+        if (!Number.isNaN(v)) posY = v / 100;
+      }
     }
 
     const nw = img.naturalWidth || r.width;
