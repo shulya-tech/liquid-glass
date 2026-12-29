@@ -539,112 +539,34 @@ export default function App() {
 
   return (
     <>
-      <div className="hero-stage">
-        {/* High-DPI Background Optical Test Stage */}
-        <canvas ref={stageRef} className="stage-canvas" />
+      {/* High-DPI Background Optical Test Stage */}
+      <canvas ref={stageRef} className="stage-canvas" />
 
-        {/* 3 Draggable <LiquidGlass> Bodies */}
-        {shapes.map((s) => (
-          <LiquidGlass
-            key={s.id}
-            ref={(el) => {
-              shapeDomRefs.current[s.id] = el;
-            }}
-            rim={rim}
-            ior={ior}
-            height={height}
-            frosted={frosted}
-            dpr={dpr}
-            className="glass-body"
-            data-lg-tint="rgba(255, 255, 255, 0.18)"
-            data-lg-z-index={20}
-            onPointerDown={(e) => handlePointerDown(s.id, e)}
-            style={{
-              width: `${s.w}px`,
-              height: `${s.h}px`,
-              borderRadius: `${s.r}px`,
-              transform: `translate3d(${s.x}px, ${s.y}px, 0)`,
-              zIndex: 20
-            }}
-          />
-        ))}
-      </div>
-
-      {/* Scrollable Showcase Section to test scroll + domCachePad + clear/frosted cards */}
-      <section className="scroll-showcase">
+      {/* 3 Draggable <LiquidGlass> Bodies */}
+      {shapes.map((s) => (
         <LiquidGlass
+          key={s.id}
+          ref={(el) => {
+            shapeDomRefs.current[s.id] = el;
+          }}
           rim={rim}
           ior={ior}
           height={height}
           frosted={frosted}
           dpr={dpr}
-          domCachePad={400}
-          className="showcase-card"
-        >
-          <div className="showcase-card-content">
-            <h3>Clear Hollow Glass</h3>
-            <p>
-              Untinted glass with smooth inner-rim feathering and hollow interior culling.
-              Scroll up and down under the floating lenses above.
-            </p>
-          </div>
-          <span
-            className="showcase-badge"
-            style={{ background: 'linear-gradient(135deg, #30d158, #248a3d)' }}
-          >
-            domCachePad: 400
-          </span>
-        </LiquidGlass>
-
-        <LiquidGlass
-          rim={rim}
-          ior={ior}
-          height={height}
-          frosted={Math.max(frosted, 8)}
-          dpr={dpr}
-          domCachePad={400}
-          className="showcase-card"
-        >
-          <div className="showcase-card-content">
-            <h3>Frosted Satin Card</h3>
-            <p>
-              Two-pass separable hardware blur with buffered DOM surface caching
-              across scroll frames.
-            </p>
-          </div>
-          <span
-            className="showcase-badge"
-            style={{ background: 'linear-gradient(135deg, #007aff, #5856d6)' }}
-          >
-            frosted: {Math.max(frosted, 8)}
-          </span>
-        </LiquidGlass>
-
-        <LiquidGlass
-          rim={rim}
-          ior={ior}
-          height={height}
-          frosted={frosted}
-          dpr={dpr}
-          domCachePad={400}
-          data-lg-tint="rgba(255, 255, 255, 0.22)"
-          className="showcase-card"
-        >
-          <div className="showcase-card-content">
-            <h3>Tinted Optical Panel</h3>
-            <p>
-              Subtle translucent white tint layered over the architectural grid and
-              interactive draggable lenses.
-            </p>
-          </div>
-          <span
-            className="showcase-badge"
-            style={{ background: 'linear-gradient(135deg, #ff2d55, #ff9500)' }}
-          >
-            tinted glass
-          </span>
-        </LiquidGlass>
-      </section>
+          className="glass-body"
+          data-lg-tint="rgba(255, 255, 255, 0.18)"
+          data-lg-z-index={20}
+          onPointerDown={(e) => handlePointerDown(s.id, e)}
+          style={{
+            width: `${s.w}px`,
+            height: `${s.h}px`,
+            borderRadius: `${s.r}px`,
+            transform: `translate3d(${s.x}px, ${s.y}px, 0)`,
+            zIndex: 20
+          }}
+        />
+      ))}
 
       {/* Bottom Interactive Control Shelf */}
       <div className="shelf-bar">
