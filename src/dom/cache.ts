@@ -23,6 +23,35 @@ const SKIP_TAGS = new Set([
   'SCRIPT', 'STYLE', 'LINK', 'META', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'TITLE', 'BR', 'HR', 'CANVAS'
 ]);
 
+const fontMetricsCache = new Map<string, { ascent: number; descent: number } | null>();
+
+function getCachedFontMetrics(ctx: CanvasRenderingContext2D, font: string) {
+  if (fontMetricsCache.has(font)) return fontMetricsCache.get(font)!;
+  let result: { ascent: number; descent: number } | null = null;
+  try {
+    const m = ctx.measureText('Hg') as TextMetrics & {
+      fontBoundingBoxAscent?: number;
+      fontBoundingBoxDescent?: number;
+    };
+    if (
+      typeof m.fontBoundingBoxAscent === 'number' &&
+      typeof m.fontBoundingBoxDescent === 'number' &&
+      Number.isFinite(m.fontBoundingBoxAscent) &&
+      Number.isFinite(m.fontBoundingBoxDescent)
+    ) {
+      result = {
+        ascent: m.fontBoundingBoxAscent,
+        descent: m.fontBoundingBoxDescent,
+      };
+    }
+  } catch {
+    // Fallback to middle baseline on older browsers
+  }
+  if (fontMetricsCache.size > 256) fontMetricsCache.clear();
+  fontMetricsCache.set(font, result);
+  return result;
+}
+
 export function paintDomSurfaces(
   aboveCtx: CanvasRenderingContext2D,
   dpr: number,
@@ -265,8 +294,10 @@ export function paintDomSurfaces(
         const lines = getLinesFromTextNode(child, range, r, fontSize);
         if (!lines || lines.length === 0) continue;
 
-        ctx.font = resolveCanvasFont(style);
-        ctx.textBaseline = 'top';
+        const resolvedFont = resolveCanvasFont(style);
+        ctx.font = resolvedFont;
+        const metrics = getCachedFontMetrics(ctx, resolvedFont);
+        ctx.textBaseline = metrics ? 'alphabetic' : 'middle';
         ctx.textAlign = 'left';
         if ('letterSpacing' in ctx && style.letterSpacing && style.letterSpacing !== 'normal') {
           (ctx as any).letterSpacing = style.letterSpacing;
@@ -304,10 +335,14 @@ export function paintDomSurfaces(
             ctx.fillStyle = isVisibleColor(style.color) ? style.color : '#111827';
           }
 
+          const textY = metrics
+            ? lr.top + (lr.height - (metrics.ascent + metrics.descent)) * 0.5 + metrics.ascent
+            : lr.top + lr.height * 0.5;
+
           if (lr.width > 0) {
-            ctx.fillText(line.text, lr.left, lr.top, lr.width);
+            ctx.fillText(line.text, lr.left, textY, lr.width);
           } else {
-            ctx.fillText(line.text, lr.left, lr.top);
+            ctx.fillText(line.text, lr.left, textY);
           }
           if (isBelow) belowCount++;
           else aboveCount++;

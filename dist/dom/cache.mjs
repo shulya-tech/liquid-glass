@@ -21,6 +21,24 @@ const SKIP_TAGS = /* @__PURE__ */ new Set([
   "HR",
   "CANVAS"
 ]);
+const fontMetricsCache = /* @__PURE__ */ new Map();
+function getCachedFontMetrics(ctx, font) {
+  if (fontMetricsCache.has(font)) return fontMetricsCache.get(font);
+  let result = null;
+  try {
+    const m = ctx.measureText("Hg");
+    if (typeof m.fontBoundingBoxAscent === "number" && typeof m.fontBoundingBoxDescent === "number" && Number.isFinite(m.fontBoundingBoxAscent) && Number.isFinite(m.fontBoundingBoxDescent)) {
+      result = {
+        ascent: m.fontBoundingBoxAscent,
+        descent: m.fontBoundingBoxDescent
+      };
+    }
+  } catch {
+  }
+  if (fontMetricsCache.size > 256) fontMetricsCache.clear();
+  fontMetricsCache.set(font, result);
+  return result;
+}
 function paintDomSurfaces(aboveCtx, dpr, vw, bw, bh, minY, maxY, originY, clusterBoxes = null, controllerRegistry = null, belowCtx = null, bgCanvas = null, onlyElements = null) {
   if (typeof document === "undefined" || !document.body) return { belowCount: 0, aboveCount: 0 };
   const initCtx = (c) => {
@@ -220,8 +238,10 @@ function paintDomSurfaces(aboveCtx, dpr, vw, bw, bh, minY, maxY, originY, cluste
         if (child.nodeType !== 3 || !child.textContent || !child.textContent.trim()) continue;
         const lines = getLinesFromTextNode(child, range, r, fontSize);
         if (!lines || lines.length === 0) continue;
-        ctx.font = resolveCanvasFont(style);
-        ctx.textBaseline = "top";
+        const resolvedFont = resolveCanvasFont(style);
+        ctx.font = resolvedFont;
+        const metrics = getCachedFontMetrics(ctx, resolvedFont);
+        ctx.textBaseline = metrics ? "alphabetic" : "middle";
         ctx.textAlign = "left";
         if ("letterSpacing" in ctx && style.letterSpacing && style.letterSpacing !== "normal") {
           ctx.letterSpacing = style.letterSpacing;
@@ -250,10 +270,11 @@ function paintDomSurfaces(aboveCtx, dpr, vw, bw, bh, minY, maxY, originY, cluste
           } else {
             ctx.fillStyle = isVisibleColor(style.color) ? style.color : "#111827";
           }
+          const textY = metrics ? lr.top + (lr.height - (metrics.ascent + metrics.descent)) * 0.5 + metrics.ascent : lr.top + lr.height * 0.5;
           if (lr.width > 0) {
-            ctx.fillText(line.text, lr.left, lr.top, lr.width);
+            ctx.fillText(line.text, lr.left, textY, lr.width);
           } else {
-            ctx.fillText(line.text, lr.left, lr.top);
+            ctx.fillText(line.text, lr.left, textY);
           }
           if (isBelow) belowCount++;
           else aboveCount++;
