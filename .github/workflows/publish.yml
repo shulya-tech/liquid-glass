@@ -25,6 +25,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
       - name: Setup Node.js (with OIDC Trusted Publishing)
         uses: actions/setup-node@v4
         with:
@@ -80,9 +85,13 @@ jobs:
             fs.appendFileSync(process.env.GITHUB_OUTPUT, `dist_tag=${distTag}\n`);
           '
 
+      - name: Install dependencies
+        if: steps.check-version.outputs.should_publish == 'true'
+        run: pnpm install --frozen-lockfile
+
       - name: Build package
         if: steps.check-version.outputs.should_publish == 'true'
-        run: npm run build
+        run: pnpm run build
 
       - name: Publish to npmjs via OIDC Trusted Publisher
         if: steps.check-version.outputs.should_publish == 'true'
