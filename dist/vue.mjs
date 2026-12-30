@@ -1,13 +1,6 @@
-/**
- * Vue 3 Adapter for Liquid Glass UI (Component + v-liquid-glass Directive)
- */
-import { defineComponent, h, ref, onMounted, onBeforeUnmount, watch } from 'vue';
-import { LiquidGlassController, OPTICAL_DEFAULTS } from './core.mjs';
-
-/**
- * Vue Directive: v-liquid-glass="{ rim: 16, ior: 1.46, height: 18, frosted: 0, fusionDistance: 88 }"
- */
-export const vLiquidGlass = {
+import { defineComponent, h, ref, onMounted, onBeforeUnmount, watch } from "vue";
+import { LiquidGlassController, OPTICAL_DEFAULTS } from "./core.mjs";
+const vLiquidGlass = {
   mounted(el, binding) {
     el.__liquidGlass = new LiquidGlassController(el, binding.value || {});
   },
@@ -23,28 +16,23 @@ export const vLiquidGlass = {
     }
   }
 };
-
-/**
- * <LiquidGlass> Vue 3 Component
- */
-export const LiquidGlass = defineComponent({
-  name: 'LiquidGlass',
+const LiquidGlass = defineComponent({
+  name: "LiquidGlass",
   props: {
     rim: { type: Number, default: OPTICAL_DEFAULTS.rim },
     ior: { type: Number, default: OPTICAL_DEFAULTS.ior },
     height: { type: Number, default: OPTICAL_DEFAULTS.height },
     frosted: { type: Number, default: OPTICAL_DEFAULTS.frosted },
     fusionDistance: { type: Number, default: OPTICAL_DEFAULTS.fusionDistance },
-    zIndex: { type: Number, default: undefined },
+    zIndex: { type: Number, default: void 0 },
     enabled: { type: Boolean, default: true },
     dpr: { type: Number, default: OPTICAL_DEFAULTS.dpr },
     domCachePad: { type: Number, default: OPTICAL_DEFAULTS.domCachePad },
-    tag: { type: String, default: 'div' }
+    tag: { type: String, default: "div" }
   },
   setup(props, { slots, attrs }) {
     const rootRef = ref(null);
     let controller = null;
-
     const getOpts = () => ({
       rim: props.rim,
       ior: props.ior,
@@ -56,13 +44,11 @@ export const LiquidGlass = defineComponent({
       dpr: props.dpr,
       domCachePad: props.domCachePad
     });
-
     onMounted(() => {
       if (rootRef.value) {
         controller = new LiquidGlassController(rootRef.value, getOpts());
       }
     });
-
     watch(
       () => [
         props.rim,
@@ -81,42 +67,52 @@ export const LiquidGlass = defineComponent({
         }
       }
     );
-
     onBeforeUnmount(() => {
       if (controller) {
         controller.destroy();
         controller = null;
       }
     });
-
-    return () =>
-      h(
-        props.tag,
-        {
-          ref: rootRef,
-          ...attrs
-        },
-        slots.default ? slots.default() : null
-      );
+    return () => h(
+      props.tag,
+      {
+        ref: rootRef,
+        ...attrs
+      },
+      slots.default ? slots.default() : void 0
+    );
   }
 });
-
-export const LiquidGlassPlugin = {
+const LiquidGlassPlugin = {
   install(app) {
-    app.component('LiquidGlass', LiquidGlass);
-    app.directive('liquid-glass', vLiquidGlass);
+    app.component("LiquidGlass", LiquidGlass);
+    app.directive("liquid-glass", vLiquidGlass);
   }
 };
-
-export {
-  LiquidGlassController,
+import {
+  LiquidGlassController as LiquidGlassController2,
   createLiquidGlass,
   autoMount,
-  OPTICAL_DEFAULTS,
+  OPTICAL_DEFAULTS as OPTICAL_DEFAULTS2,
   OPTICAL_LIMITS,
   scheduleStageRedraw,
   redrawStageNow,
   setUseWebGL,
   isWebGLActive
-} from './core.mjs';
-export default LiquidGlass;
+} from "./core.mjs";
+var stdin_default = LiquidGlass;
+export {
+  LiquidGlass,
+  LiquidGlassController2 as LiquidGlassController,
+  LiquidGlassPlugin,
+  OPTICAL_DEFAULTS2 as OPTICAL_DEFAULTS,
+  OPTICAL_LIMITS,
+  autoMount,
+  createLiquidGlass,
+  stdin_default as default,
+  isWebGLActive,
+  redrawStageNow,
+  scheduleStageRedraw,
+  setUseWebGL,
+  vLiquidGlass
+};

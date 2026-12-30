@@ -1,22 +1,16 @@
-import { LiquidGlassOptions, LiquidGlassController } from './index';
-
-export declare function liquidGlass(
-  el: HTMLElement,
-  accessor: (() => LiquidGlassOptions) | LiquidGlassOptions
-): LiquidGlassController;
-
-export declare function LiquidGlass(
-  props: LiquidGlassOptions & { ref?: (el: HTMLElement) => void; children?: any }
-): any;
-
-declare module 'solid-js' {
-  namespace JSX {
-    interface Directives {
-      liquidGlass: (() => LiquidGlassOptions) | LiquidGlassOptions;
-    }
-  }
+import { LiquidGlassController } from './core';
+import type { LiquidGlassOptions } from './core';
+export interface SolidLiquidGlassProps extends LiquidGlassOptions {
+    as?: string;
+    className?: string;
+    class?: string;
+    style?: string | Record<string, string | number>;
+    children?: unknown;
+    ref?: (el: HTMLElement) => void;
+    [key: string]: unknown;
 }
-
-export { LiquidGlassController };
+export declare function liquidGlass(el: HTMLElement, accessor?: (() => LiquidGlassOptions) | LiquidGlassOptions): LiquidGlassController;
+export declare function LiquidGlass(props: SolidLiquidGlassProps): HTMLElement;
+export { LiquidGlassController, createLiquidGlass, autoMount, OPTICAL_DEFAULTS, OPTICAL_LIMITS, scheduleStageRedraw, redrawStageNow, setUseWebGL, isWebGLActive } from './core';
+export type { LiquidGlassOptions, OpticalOptions } from './core';
 export default liquidGlass;
-

@@ -1,34 +1,25 @@
-/**
- * Angular Adapter for Liquid Glass UI
- */
-import { LiquidGlassController, OPTICAL_DEFAULTS } from './core.mjs';
-
-/**
- * Framework-agnostic Angular Directive Controller Class
- * Can be used directly with Angular's @Directive({ selector: '[liquidGlass]', standalone: true })
- * or instantiated via ElementRef in any Angular component.
- */
-export class LiquidGlassDirective {
-  /**
-   * @param {{ nativeElement: HTMLElement } | HTMLElement} elementRef
-   */
+var __defProp = Object.defineProperty;
+var __defNormalProp = (obj, key, value) => key in obj ? __defProp(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
+var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "symbol" ? key + "" : key, value);
+import { LiquidGlassController, OPTICAL_DEFAULTS } from "./core.mjs";
+class LiquidGlassDirective {
   constructor(elementRef) {
-    this.el = elementRef && elementRef.nativeElement ? elementRef.nativeElement : elementRef;
-    this.rim = OPTICAL_DEFAULTS.rim;
-    this.ior = OPTICAL_DEFAULTS.ior;
-    this.height = OPTICAL_DEFAULTS.height;
-    this.frosted = OPTICAL_DEFAULTS.frosted;
-    this.fusionDistance = OPTICAL_DEFAULTS.fusionDistance;
-    this.zIndex = undefined;
-    this.enabled = true;
-    this.dpr = OPTICAL_DEFAULTS.dpr;
-    this.domCachePad = OPTICAL_DEFAULTS.domCachePad;
-    this.liquidGlass = null;
-    this._controller = null;
+    __publicField(this, "el");
+    __publicField(this, "rim", OPTICAL_DEFAULTS.rim);
+    __publicField(this, "ior", OPTICAL_DEFAULTS.ior);
+    __publicField(this, "height", OPTICAL_DEFAULTS.height);
+    __publicField(this, "frosted", OPTICAL_DEFAULTS.frosted);
+    __publicField(this, "fusionDistance", OPTICAL_DEFAULTS.fusionDistance);
+    __publicField(this, "zIndex");
+    __publicField(this, "enabled", true);
+    __publicField(this, "dpr", OPTICAL_DEFAULTS.dpr);
+    __publicField(this, "domCachePad", OPTICAL_DEFAULTS.domCachePad);
+    __publicField(this, "liquidGlass", null);
+    __publicField(this, "_controller", null);
+    this.el = elementRef && "nativeElement" in elementRef ? elementRef.nativeElement : elementRef;
   }
-
   _buildOpts() {
-    if (typeof this.liquidGlass === 'object' && this.liquidGlass !== null) {
+    if (typeof this.liquidGlass === "object" && this.liquidGlass !== null) {
       return this.liquidGlass;
     }
     return {
@@ -43,17 +34,14 @@ export class LiquidGlassDirective {
       domCachePad: this.domCachePad
     };
   }
-
   ngOnInit() {
     this._controller = new LiquidGlassController(this.el, this._buildOpts());
   }
-
   ngOnChanges() {
     if (this._controller) {
       this._controller.update(this._buildOpts());
     }
   }
-
   ngOnDestroy() {
     if (this._controller) {
       this._controller.destroy();
@@ -61,24 +49,33 @@ export class LiquidGlassDirective {
     }
   }
 }
-
-/**
- * Helper to attach LiquidGlass directly inside Angular ngAfterViewInit
- */
-export function attachAngularLiquidGlass(elementRef, options = {}) {
-  const el = elementRef && elementRef.nativeElement ? elementRef.nativeElement : elementRef;
+function attachAngularLiquidGlass(elementRef, options = {}) {
+  const el = elementRef && "nativeElement" in elementRef ? elementRef.nativeElement : elementRef;
   return new LiquidGlassController(el, options);
 }
-
-export {
-  LiquidGlassController,
+import {
+  LiquidGlassController as LiquidGlassController2,
   createLiquidGlass,
   autoMount,
-  OPTICAL_DEFAULTS,
+  OPTICAL_DEFAULTS as OPTICAL_DEFAULTS2,
   OPTICAL_LIMITS,
   scheduleStageRedraw,
   redrawStageNow,
   setUseWebGL,
   isWebGLActive
-} from './core.mjs';
-export default LiquidGlassDirective;
+} from "./core.mjs";
+var stdin_default = LiquidGlassDirective;
+export {
+  LiquidGlassController2 as LiquidGlassController,
+  LiquidGlassDirective,
+  OPTICAL_DEFAULTS2 as OPTICAL_DEFAULTS,
+  OPTICAL_LIMITS,
+  attachAngularLiquidGlass,
+  autoMount,
+  createLiquidGlass,
+  stdin_default as default,
+  isWebGLActive,
+  redrawStageNow,
+  scheduleStageRedraw,
+  setUseWebGL
+};

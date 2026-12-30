@@ -1,16 +1,8 @@
-/**
- * React Adapter for Liquid Glass UI
- */
-import React, { useEffect, useRef, useCallback, forwardRef } from 'react';
-import { LiquidGlassController, OPTICAL_DEFAULTS } from './core.mjs';
-
-/**
- * React Hook to turn any ref element into a Liquid Glass block
- */
-export function useLiquidGlass(options = {}) {
+import React, { useEffect, useRef, useCallback, forwardRef } from "react";
+import { LiquidGlassController, OPTICAL_DEFAULTS } from "./core.mjs";
+function useLiquidGlass(options = {}) {
   const ref = useRef(null);
   const controllerRef = useRef(null);
-
   useEffect(() => {
     if (!ref.current) return;
     controllerRef.current = new LiquidGlassController(ref.current, options);
@@ -21,7 +13,6 @@ export function useLiquidGlass(options = {}) {
       }
     };
   }, []);
-
   useEffect(() => {
     if (controllerRef.current) {
       controllerRef.current.update({
@@ -47,32 +38,24 @@ export function useLiquidGlass(options = {}) {
     options.dpr,
     options.domCachePad
   ]);
-
   return ref;
 }
-
-/**
- * <LiquidGlass> React Component
- */
-export const LiquidGlass = forwardRef(function LiquidGlass(
-  {
-    rim = OPTICAL_DEFAULTS.rim,
-    ior = OPTICAL_DEFAULTS.ior,
-    height = OPTICAL_DEFAULTS.height,
-    frosted = OPTICAL_DEFAULTS.frosted,
-    fusionDistance,
-    zIndex,
-    enabled = true,
-    dpr = OPTICAL_DEFAULTS.dpr,
-    domCachePad = OPTICAL_DEFAULTS.domCachePad,
-    as: Component = 'div',
-    style,
-    className,
-    children,
-    ...rest
-  },
-  externalRef
-) {
+const LiquidGlass = forwardRef(function LiquidGlass2({
+  rim = OPTICAL_DEFAULTS.rim,
+  ior = OPTICAL_DEFAULTS.ior,
+  height = OPTICAL_DEFAULTS.height,
+  frosted = OPTICAL_DEFAULTS.frosted,
+  fusionDistance,
+  zIndex,
+  enabled = true,
+  dpr = OPTICAL_DEFAULTS.dpr,
+  domCachePad = OPTICAL_DEFAULTS.domCachePad,
+  as: Component = "div",
+  style,
+  className,
+  children,
+  ...rest
+}, externalRef) {
   const internalRef = useLiquidGlass({
     rim,
     ior,
@@ -84,11 +67,10 @@ export const LiquidGlass = forwardRef(function LiquidGlass(
     dpr,
     domCachePad
   });
-
   const setRefs = useCallback(
     (node) => {
       internalRef.current = node;
-      if (typeof externalRef === 'function') {
+      if (typeof externalRef === "function") {
         externalRef(node);
       } else if (externalRef) {
         externalRef.current = node;
@@ -96,7 +78,6 @@ export const LiquidGlass = forwardRef(function LiquidGlass(
     },
     [externalRef, internalRef]
   );
-
   return React.createElement(
     Component,
     {
@@ -108,16 +89,29 @@ export const LiquidGlass = forwardRef(function LiquidGlass(
     children
   );
 });
-
-export {
-  LiquidGlassController,
+import {
+  LiquidGlassController as LiquidGlassController2,
   createLiquidGlass,
   autoMount,
-  OPTICAL_DEFAULTS,
+  OPTICAL_DEFAULTS as OPTICAL_DEFAULTS2,
   OPTICAL_LIMITS,
   scheduleStageRedraw,
   redrawStageNow,
   setUseWebGL,
   isWebGLActive
-} from './core.mjs';
-export default LiquidGlass;
+} from "./core.mjs";
+var stdin_default = LiquidGlass;
+export {
+  LiquidGlass,
+  LiquidGlassController2 as LiquidGlassController,
+  OPTICAL_DEFAULTS2 as OPTICAL_DEFAULTS,
+  OPTICAL_LIMITS,
+  autoMount,
+  createLiquidGlass,
+  stdin_default as default,
+  isWebGLActive,
+  redrawStageNow,
+  scheduleStageRedraw,
+  setUseWebGL,
+  useLiquidGlass
+};

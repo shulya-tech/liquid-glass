@@ -1,34 +1,58 @@
-/**
- * Angular Adapter for Liquid Glass UI
- */
-const { LiquidGlassController, OPTICAL_DEFAULTS } = require('./core.cjs');
-
-/**
- * Framework-agnostic Angular Directive Controller Class
- * Can be used directly with Angular's @Directive({ selector: '[liquidGlass]', standalone: true })
- * or instantiated via ElementRef in any Angular component.
- */
-const LiquidGlassDirective = exports.LiquidGlassDirective = class LiquidGlassDirective {
-  /**
-   * @param {{ nativeElement: HTMLElement } | HTMLElement} elementRef
-   */
-  constructor(elementRef) {
-    this.el = elementRef && elementRef.nativeElement ? elementRef.nativeElement : elementRef;
-    this.rim = OPTICAL_DEFAULTS.rim;
-    this.ior = OPTICAL_DEFAULTS.ior;
-    this.height = OPTICAL_DEFAULTS.height;
-    this.frosted = OPTICAL_DEFAULTS.frosted;
-    this.fusionDistance = OPTICAL_DEFAULTS.fusionDistance;
-    this.zIndex = undefined;
-    this.enabled = true;
-    this.dpr = OPTICAL_DEFAULTS.dpr;
-    this.domCachePad = OPTICAL_DEFAULTS.domCachePad;
-    this.liquidGlass = null;
-    this._controller = null;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __defNormalProp = (obj, key, value) => key in obj ? __defProp(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
+var __copyProps = (to, from, except, desc) => {
+  if (from && typeof from === "object" || typeof from === "function") {
+    for (let key of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key) && key !== except)
+        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
   }
-
+  return to;
+};
+var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "symbol" ? key + "" : key, value);
+var stdin_exports = {};
+__export(stdin_exports, {
+  LiquidGlassController: () => import_core2.LiquidGlassController,
+  LiquidGlassDirective: () => LiquidGlassDirective,
+  OPTICAL_DEFAULTS: () => import_core2.OPTICAL_DEFAULTS,
+  OPTICAL_LIMITS: () => import_core2.OPTICAL_LIMITS,
+  attachAngularLiquidGlass: () => attachAngularLiquidGlass,
+  autoMount: () => import_core2.autoMount,
+  createLiquidGlass: () => import_core2.createLiquidGlass,
+  default: () => stdin_default,
+  isWebGLActive: () => import_core2.isWebGLActive,
+  redrawStageNow: () => import_core2.redrawStageNow,
+  scheduleStageRedraw: () => import_core2.scheduleStageRedraw,
+  setUseWebGL: () => import_core2.setUseWebGL
+});
+module.exports = __toCommonJS(stdin_exports);
+var import_core = require("./core.cjs");
+var import_core2 = require("./core.cjs");
+class LiquidGlassDirective {
+  constructor(elementRef) {
+    __publicField(this, "el");
+    __publicField(this, "rim", import_core.OPTICAL_DEFAULTS.rim);
+    __publicField(this, "ior", import_core.OPTICAL_DEFAULTS.ior);
+    __publicField(this, "height", import_core.OPTICAL_DEFAULTS.height);
+    __publicField(this, "frosted", import_core.OPTICAL_DEFAULTS.frosted);
+    __publicField(this, "fusionDistance", import_core.OPTICAL_DEFAULTS.fusionDistance);
+    __publicField(this, "zIndex");
+    __publicField(this, "enabled", true);
+    __publicField(this, "dpr", import_core.OPTICAL_DEFAULTS.dpr);
+    __publicField(this, "domCachePad", import_core.OPTICAL_DEFAULTS.domCachePad);
+    __publicField(this, "liquidGlass", null);
+    __publicField(this, "_controller", null);
+    this.el = elementRef && "nativeElement" in elementRef ? elementRef.nativeElement : elementRef;
+  }
   _buildOpts() {
-    if (typeof this.liquidGlass === 'object' && this.liquidGlass !== null) {
+    if (typeof this.liquidGlass === "object" && this.liquidGlass !== null) {
       return this.liquidGlass;
     }
     return {
@@ -43,17 +67,14 @@ const LiquidGlassDirective = exports.LiquidGlassDirective = class LiquidGlassDir
       domCachePad: this.domCachePad
     };
   }
-
   ngOnInit() {
-    this._controller = new LiquidGlassController(this.el, this._buildOpts());
+    this._controller = new import_core.LiquidGlassController(this.el, this._buildOpts());
   }
-
   ngOnChanges() {
     if (this._controller) {
       this._controller.update(this._buildOpts());
     }
   }
-
   ngOnDestroy() {
     if (this._controller) {
       this._controller.destroy();
@@ -61,22 +82,8 @@ const LiquidGlassDirective = exports.LiquidGlassDirective = class LiquidGlassDir
     }
   }
 }
-
-/**
- * Helper to attach LiquidGlass directly inside Angular ngAfterViewInit
- */
-exports.attachAngularLiquidGlass = function attachAngularLiquidGlass(elementRef, options = {}) {
-  const el = elementRef && elementRef.nativeElement ? elementRef.nativeElement : elementRef;
-  return new LiquidGlassController(el, options);
+function attachAngularLiquidGlass(elementRef, options = {}) {
+  const el = elementRef && "nativeElement" in elementRef ? elementRef.nativeElement : elementRef;
+  return new import_core.LiquidGlassController(el, options);
 }
-
-exports.LiquidGlassController = require('./core.cjs').LiquidGlassController;
-exports.createLiquidGlass = require('./core.cjs').createLiquidGlass;
-exports.autoMount = require('./core.cjs').autoMount;
-exports.OPTICAL_DEFAULTS = require('./core.cjs').OPTICAL_DEFAULTS;
-exports.OPTICAL_LIMITS = require('./core.cjs').OPTICAL_LIMITS;
-exports.scheduleStageRedraw = require('./core.cjs').scheduleStageRedraw;
-exports.redrawStageNow = require('./core.cjs').redrawStageNow;
-exports.setUseWebGL = require('./core.cjs').setUseWebGL;
-exports.isWebGLActive = require('./core.cjs').isWebGLActive;
-exports.default = LiquidGlassDirective;
+var stdin_default = LiquidGlassDirective;

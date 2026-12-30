@@ -1,14 +1,6 @@
-/**
- * Optical configuration constants, boundary limits and options sanitizer
- */
-
-// Default distance threshold (in CSS pixels) for liquid fusion bridging
-export const DEFAULT_FUSION_DISTANCE = 88;
-
-/**
- * Default parameter values and strict min/max clamping bounds
- */
-export const OPTICAL_DEFAULTS = Object.freeze({
+const DEFAULT_FUSION_DISTANCE = 88;
+const DEFAULT_DOM_CACHE_PAD = 200;
+const OPTICAL_DEFAULTS = Object.freeze({
   rim: 16,
   ior: 1.46,
   height: 18,
@@ -17,65 +9,67 @@ export const OPTICAL_DEFAULTS = Object.freeze({
   dpr: 0,
   domCachePad: 200
 });
-
-export const OPTICAL_LIMITS = Object.freeze({
+const OPTICAL_LIMITS = Object.freeze({
   rim: Object.freeze({ min: 4, max: 48 }),
-  ior: Object.freeze({ min: 1.05, max: 2.20 }),
+  ior: Object.freeze({ min: 1.05, max: 2.2 }),
   height: Object.freeze({ min: 2, max: 50 }),
   frosted: Object.freeze({ min: 0, max: 32 }),
-  dpr: Object.freeze({ min: 0.5, max: 3.0 }),
+  dpr: Object.freeze({ min: 0.5, max: 3 }),
   domCachePad: Object.freeze({ min: 0, max: 1200 })
 });
-
-export function clampNumber(val, fallback, min, max) {
-  const num = typeof val === 'number' && !Number.isNaN(val) ? val : fallback;
+const LAYER_ROLE_PRESETS = Object.freeze({
+  surface: Object.freeze({ zIndex: 20, domCachePad: 200, frosted: 0, layerRole: "surface" }),
+  floating: Object.freeze({ zIndex: 50, domCachePad: 200, frosted: 8, layerRole: "floating" }),
+  overlay: Object.freeze({ zIndex: 80, domCachePad: 200, frosted: 12, layerRole: "overlay" })
+});
+function clampNumber(val, fallback, min, max) {
+  const num = typeof val === "number" && !Number.isNaN(val) ? val : fallback;
   return Math.max(min, Math.min(max, num));
 }
-
-/**
- * Sanitizes and clamps optical configuration parameters to valid physical bounds
- * @param {Object} options - Raw user-provided optical configuration
- * @returns {Object} Normalized optical options
- */
-export function normalizeOptions(options = {}) {
+function normalizeOptions(options = {}) {
+  const rolePreset = options.layerRole ? LAYER_ROLE_PRESETS[options.layerRole] : void 0;
+  const merged = rolePreset ? { ...rolePreset, ...options } : options;
   return {
     rim: clampNumber(
-      options.rim,
+      merged.rim,
       OPTICAL_DEFAULTS.rim,
       OPTICAL_LIMITS.rim.min,
       OPTICAL_LIMITS.rim.max
     ),
     ior: clampNumber(
-      options.ior,
+      merged.ior,
       OPTICAL_DEFAULTS.ior,
       OPTICAL_LIMITS.ior.min,
       OPTICAL_LIMITS.ior.max
     ),
     height: clampNumber(
-      options.height,
+      merged.height,
       OPTICAL_DEFAULTS.height,
       OPTICAL_LIMITS.height.min,
       OPTICAL_LIMITS.height.max
     ),
     frosted: clampNumber(
-      options.frosted,
+      merged.frosted,
       OPTICAL_DEFAULTS.frosted,
       OPTICAL_LIMITS.frosted.min,
       OPTICAL_LIMITS.frosted.max
     ),
-    fusionDistance:
-      typeof options.fusionDistance === 'number' && !Number.isNaN(options.fusionDistance)
-        ? Math.max(10, Math.min(200, options.fusionDistance))
-        : (OPTICAL_DEFAULTS.fusionDistance || DEFAULT_FUSION_DISTANCE),
-    dpr:
-      typeof options.dpr === 'number' && options.dpr > 0
-        ? clampNumber(options.dpr, 1, OPTICAL_LIMITS.dpr.min, OPTICAL_LIMITS.dpr.max)
-        : 0,
+    fusionDistance: typeof merged.fusionDistance === "number" && !Number.isNaN(merged.fusionDistance) ? Math.max(10, Math.min(200, merged.fusionDistance)) : OPTICAL_DEFAULTS.fusionDistance || DEFAULT_FUSION_DISTANCE,
+    dpr: typeof merged.dpr === "number" && merged.dpr > 0 ? clampNumber(merged.dpr, 1, OPTICAL_LIMITS.dpr.min, OPTICAL_LIMITS.dpr.max) : 0,
     domCachePad: clampNumber(
-      options.domCachePad,
+      merged.domCachePad,
       OPTICAL_DEFAULTS.domCachePad,
       OPTICAL_LIMITS.domCachePad.min,
       OPTICAL_LIMITS.domCachePad.max
     )
   };
 }
+export {
+  DEFAULT_DOM_CACHE_PAD,
+  DEFAULT_FUSION_DISTANCE,
+  LAYER_ROLE_PRESETS,
+  OPTICAL_DEFAULTS,
+  OPTICAL_LIMITS,
+  clampNumber,
+  normalizeOptions
+};

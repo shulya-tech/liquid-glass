@@ -1,18 +1,6 @@
-/**
- * Svelte Adapter for Liquid Glass UI (use:liquidGlass Action + Helper)
- */
-import { LiquidGlassController } from './core.mjs';
-
-/**
- * Svelte Action:
- * <div use:liquidGlass={{ rim: 16, ior: 1.46, height: 18, frosted: 0, fusionDistance: 88 }}>...</div>
- *
- * @param {HTMLElement} node
- * @param {Object} options
- */
-export function liquidGlass(node, options = {}) {
+import { LiquidGlassController } from "./core.mjs";
+function liquidGlass(node, options = {}) {
   const controller = new LiquidGlassController(node, options);
-
   return {
     update(newOptions = {}) {
       controller.update(newOptions);
@@ -22,9 +10,8 @@ export function liquidGlass(node, options = {}) {
     }
   };
 }
-
-export {
-  LiquidGlassController,
+import {
+  LiquidGlassController as LiquidGlassController2,
   createLiquidGlass,
   autoMount,
   OPTICAL_DEFAULTS,
@@ -33,5 +20,18 @@ export {
   redrawStageNow,
   setUseWebGL,
   isWebGLActive
-} from './core.mjs';
-export default liquidGlass;
+} from "./core.mjs";
+var stdin_default = liquidGlass;
+export {
+  LiquidGlassController2 as LiquidGlassController,
+  OPTICAL_DEFAULTS,
+  OPTICAL_LIMITS,
+  autoMount,
+  createLiquidGlass,
+  stdin_default as default,
+  isWebGLActive,
+  liquidGlass,
+  redrawStageNow,
+  scheduleStageRedraw,
+  setUseWebGL
+};

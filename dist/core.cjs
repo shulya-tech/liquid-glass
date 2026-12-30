@@ -1,36 +1,57 @@
-/**
- * Core Empirical Surface Engine Facade
- * Pure 2D Canvas + TypedArray LUT & Cluster Fusion / Screen-Space WebGL
- */
-
-exports.OPTICAL_DEFAULTS = require('./core/options.cjs').OPTICAL_DEFAULTS;
-exports.OPTICAL_LIMITS = require('./core/options.cjs').OPTICAL_LIMITS;
-exports.DEFAULT_FUSION_DISTANCE = require('./core/options.cjs').DEFAULT_FUSION_DISTANCE;
-exports.normalizeOptions = require('./core/options.cjs').normalizeOptions;
-
-exports.sampleTable = require('./core/math.cjs').sampleTable;
-exports.evalRoundedRect = require('./core/math.cjs').evalRoundedRect;
-exports.evalCircle = require('./core/math.cjs').evalCircle;
-exports.blendSurfaces = require('./core/math.cjs').blendSurfaces;
-
-exports.buildElementLUT = require('./canvas2d/lut.cjs').buildElementLUT;
-exports.buildOpticalMapURI = require('./canvas2d/lut.cjs').buildOpticalMapURI;
-
-exports.renderFusedCluster = require('./canvas2d/cluster.cjs').renderFusedCluster;
-
-exports.LiquidGlassController = require('./core/controller.cjs').LiquidGlassController;
-exports.createLiquidGlass = require('./core/controller.cjs').createLiquidGlass;
-exports.autoMount = require('./core/controller.cjs').autoMount;
-
-exports.scheduleStageRedraw = require('./core/stage.cjs').scheduleStageRedraw;
-exports.redrawStageNow = require('./core/stage.cjs').redrawStageNow;
-exports.setUseWebGL = require('./core/stage.cjs').setUseWebGL;
-exports.isWebGLActive = require('./core/stage.cjs').isWebGLActive;
-
-exports.WebGLGlassRenderer = require('./webgl/renderer.cjs').WebGLGlassRenderer;
-
-exports._T0 = require('./tables.cjs')._T0;
-exports._T1 = require('./tables.cjs')._T1;
-exports._T2 = require('./tables.cjs')._T2;
-exports._T3 = require('./tables.cjs')._T3;
-exports._T4 = require('./tables.cjs')._T4;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
+var __copyProps = (to, from, except, desc) => {
+  if (from && typeof from === "object" || typeof from === "function") {
+    for (let key of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key) && key !== except)
+        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+  }
+  return to;
+};
+var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+var stdin_exports = {};
+__export(stdin_exports, {
+  DEFAULT_DOM_CACHE_PAD: () => import_options.DEFAULT_DOM_CACHE_PAD,
+  DEFAULT_FUSION_DISTANCE: () => import_options.DEFAULT_FUSION_DISTANCE,
+  DEFAULT_SHADOW: () => import_controller.DEFAULT_SHADOW,
+  LAYER_ROLE_PRESETS: () => import_options.LAYER_ROLE_PRESETS,
+  LiquidGlassController: () => import_controller.LiquidGlassController,
+  OPTICAL_DEFAULTS: () => import_options.OPTICAL_DEFAULTS,
+  OPTICAL_LIMITS: () => import_options.OPTICAL_LIMITS,
+  WebGLGlassRenderer: () => import_renderer.WebGLGlassRenderer,
+  _T0: () => import_tables._T0,
+  _T1: () => import_tables._T1,
+  _T2: () => import_tables._T2,
+  _T3: () => import_tables._T3,
+  _T4: () => import_tables._T4,
+  autoMount: () => import_controller.autoMount,
+  blendSurfaces: () => import_math.blendSurfaces,
+  buildElementLUT: () => import_lut.buildElementLUT,
+  buildOpticalMapURI: () => import_lut.buildOpticalMapURI,
+  createLiquidGlass: () => import_controller.createLiquidGlass,
+  evalCircle: () => import_math.evalCircle,
+  evalRoundedRect: () => import_math.evalRoundedRect,
+  getStageStats: () => import_stage.getStageStats,
+  isWebGLActive: () => import_stage.isWebGLActive,
+  normalizeOptions: () => import_options.normalizeOptions,
+  redrawStageNow: () => import_stage.redrawStageNow,
+  renderFusedCluster: () => import_cluster.renderFusedCluster,
+  sampleTable: () => import_math.sampleTable,
+  scheduleStageRedraw: () => import_stage.scheduleStageRedraw,
+  setUseWebGL: () => import_stage.setUseWebGL
+});
+module.exports = __toCommonJS(stdin_exports);
+var import_options = require("./core/options.cjs");
+var import_math = require("./core/math.cjs");
+var import_lut = require("./canvas2d/lut.cjs");
+var import_cluster = require("./canvas2d/cluster.cjs");
+var import_controller = require("./core/controller.cjs");
+var import_stage = require("./core/stage.cjs");
+var import_renderer = require("./webgl/renderer.cjs");
+var import_tables = require("./tables.cjs");

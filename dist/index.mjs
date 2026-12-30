@@ -1,4 +1,4 @@
-export {
+import {
   LiquidGlassController,
   createLiquidGlass,
   autoMount,
@@ -6,6 +6,9 @@ export {
   redrawStageNow,
   OPTICAL_DEFAULTS,
   OPTICAL_LIMITS,
+  LAYER_ROLE_PRESETS,
+  DEFAULT_FUSION_DISTANCE,
+  DEFAULT_DOM_CACHE_PAD,
   normalizeOptions,
   buildOpticalMapURI,
   buildElementLUT,
@@ -13,9 +16,35 @@ export {
   blendSurfaces,
   sampleTable,
   setUseWebGL,
-  isWebGLActive
-} from './core.mjs';
-
-export { WebGLGlassRenderer } from './webgl.mjs';
-
-export { _T0, _T1, _T2, _T3, _T4 } from './tables.mjs';
+  isWebGLActive,
+  getStageStats
+} from "./core.mjs";
+import { WebGLGlassRenderer } from "./webgl.mjs";
+import { _T0, _T1, _T2, _T3, _T4 } from "./tables.mjs";
+export {
+  DEFAULT_DOM_CACHE_PAD,
+  DEFAULT_FUSION_DISTANCE,
+  LAYER_ROLE_PRESETS,
+  LiquidGlassController,
+  OPTICAL_DEFAULTS,
+  OPTICAL_LIMITS,
+  WebGLGlassRenderer,
+  _T0,
+  _T1,
+  _T2,
+  _T3,
+  _T4,
+  autoMount,
+  blendSurfaces,
+  buildElementLUT,
+  buildOpticalMapURI,
+  createLiquidGlass,
+  getStageStats,
+  isWebGLActive,
+  normalizeOptions,
+  redrawStageNow,
+  renderFusedCluster,
+  sampleTable,
+  scheduleStageRedraw,
+  setUseWebGL
+};

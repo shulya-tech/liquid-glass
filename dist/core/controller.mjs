@@ -1,10 +1,8 @@
-/**
- * Universal DOM Controller: turns any HTMLElement into an interactive Liquid Glass surface
- * using Screen-Space WebGL or pure 2D Canvas + TypedArray LUT & Cluster Fusion fallback.
- */
-
-import { normalizeOptions } from './options.mjs';
-import { parseCssRgba, areRectsTouching } from './dom.mjs';
+var __defProp = Object.defineProperty;
+var __defNormalProp = (obj, key, value) => key in obj ? __defProp(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
+var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "symbol" ? key + "" : key, value);
+import { normalizeOptions } from "./options.mjs";
+import { parseCssRgba, areRectsTouching } from "./dom.mjs";
 import {
   controllerRegistry,
   scheduleStageRedraw,
@@ -12,119 +10,113 @@ import {
   observeControllerVisibility,
   unobserveControllerVisibility,
   cleanupControllerProxies
-} from './stage.mjs';
-
+} from "./stage.mjs";
 let ctrlCounter = 0;
-
-export const DEFAULT_SHADOW =
-  '0 14px 28px rgba(0, 0, 0, 0.16), 0 2px 6px rgba(0, 0, 0, 0.06)';
-
-export class LiquidGlassController {
+const DEFAULT_SHADOW = "0 14px 28px rgba(0, 0, 0, 0.16), 0 2px 6px rgba(0, 0, 0, 0.06)";
+class LiquidGlassController {
   constructor(element, options = {}) {
+    __publicField(this, "_id");
+    __publicField(this, "element");
+    __publicField(this, "options");
+    __publicField(this, "enabled");
+    __publicField(this, "_canvas", null);
+    __publicField(this, "_ctx", null);
+    __publicField(this, "_lensImg", null);
+    __publicField(this, "_lut", null);
+    __publicField(this, "_ro", null);
+    __publicField(this, "_mo", null);
+    __publicField(this, "_tint", [15, 23, 42, 0.35]);
+    __publicField(this, "_savedBg", "");
+    __publicField(this, "_savedShadow", "");
+    __publicField(this, "_cachedZIndex", 50);
+    __publicField(this, "_cachedRadius");
+    __publicField(this, "_mounted", false);
+    __publicField(this, "_fused", false);
+    __publicField(this, "_rect", null);
+    __publicField(this, "_rectDirty", true);
+    __publicField(this, "_isManualPos", false);
+    __publicField(this, "_inViewport", true);
+    __publicField(this, "_scrollContainer", null);
+    __publicField(this, "_clipAncestors", null);
     this._id = ++ctrlCounter;
     this.element = element;
-    this.options = normalizeOptions(options);
-    this.enabled = options.enabled !== undefined ? Boolean(options.enabled) : true;
-
-    this._canvas = null;
-    this._ctx = null;
-    this._lut = null;
-    this._ro = null;
-    this._mo = null;
-    this._tint = [15, 23, 42, 0.35];
-    this._savedBg = '';
-    this._savedShadow = '';
-    this._cachedZIndex = 50;
-    this._mounted = false;
-    this._fused = false;
+    this.options = {
+      ...normalizeOptions(options),
+      zIndex: options.zIndex,
+      enabled: options.enabled !== void 0 ? Boolean(options.enabled) : true,
+      borderRadius: options.borderRadius
+    };
+    this.enabled = this.options.enabled;
     this._init();
   }
-
   _computeZIndex() {
-    if (!this.element || typeof window === 'undefined') return 20;
-    if (this.options && typeof this.options.zIndex === 'number') {
+    if (!this.element || typeof window === "undefined") return 20;
+    if (this.options && typeof this.options.zIndex === "number") {
       return this.options.zIndex;
     }
-    const directAttrZ = parseInt(this.element.getAttribute('data-lg-z-index'), 10);
-    if (!isNaN(directAttrZ)) return directAttrZ;
-
-    // Fast check: inspect inline styles and attributes up the tree (0ms, no style recalc!)
+    const directAttrZ = parseInt(this.element.getAttribute("data-lg-z-index") || "", 10);
+    if (!Number.isNaN(directAttrZ)) return directAttrZ;
     let curr = this.element;
     while (curr && curr !== document.body && curr !== document.documentElement) {
       if (curr.getAttribute) {
-        const attrZ = parseInt(curr.getAttribute('data-lg-z-index'), 10);
-        if (!isNaN(attrZ)) return attrZ;
+        const attrZ = parseInt(curr.getAttribute("data-lg-z-index") || "", 10);
+        if (!Number.isNaN(attrZ)) return attrZ;
       }
       const inlineZ = curr.style && curr.style.zIndex ? parseInt(curr.style.zIndex, 10) : NaN;
-      if (!isNaN(inlineZ) && inlineZ > 0) return inlineZ;
+      if (!Number.isNaN(inlineZ) && inlineZ > 0) return inlineZ;
       curr = curr.parentElement;
     }
-
-    if (this._cachedZIndex !== undefined) return this._cachedZIndex;
+    if (this._cachedZIndex !== void 0) return this._cachedZIndex;
     const compZ = parseInt(window.getComputedStyle(this.element).zIndex, 10);
-    if (!isNaN(compZ) && compZ > 0) return compZ;
-
+    if (!Number.isNaN(compZ) && compZ > 0) return compZ;
     return 20;
   }
-
   _init() {
-    if (!this.element || typeof document === 'undefined') return;
-
+    if (!this.element || typeof document === "undefined") return;
     this._cachedZIndex = this._computeZIndex();
-
     if (!this.element.style.position) {
-      const computed = window.getComputedStyle(this.element);
-      if (computed.position === 'static') {
-        this.element.style.position = 'relative';
+      const computed2 = window.getComputedStyle(this.element);
+      if (computed2.position === "static") {
+        this.element.style.position = "relative";
       }
     }
     if (!this.element.style.isolation) {
-      this.element.style.isolation = 'isolate';
+      this.element.style.isolation = "isolate";
     }
-
-    // Read element's intended CSS background tint, then make CSS background transparent
-    // so the individual canvas lens / fused cluster renders the refracted + tinted pixels directly!
     const computed = window.getComputedStyle(this.element);
-    const attrTint = this.element.getAttribute('data-lg-tint');
+    const attrTint = this.element.getAttribute("data-lg-tint");
     this._savedBg = attrTint || this.element.style.backgroundColor || computed.backgroundColor;
     this._tint = parseCssRgba(this._savedBg);
-    this.element.style.backgroundColor = 'transparent';
-
+    this.element.style.backgroundColor = "transparent";
     const existingShadow = this.element.style.boxShadow || computed.boxShadow;
-    this._savedShadow = existingShadow || 'none';
-    // In unified WebGL SDF shadow architecture, the GPU renders the exact Gaussian drop shadow
-    // for all elements (both isolated and merged) seamlessly. DOM CSS box-shadow is always disabled.
-    this.element.style.boxShadow = 'none';
-
+    this._savedShadow = existingShadow || "none";
+    this.element.style.boxShadow = "none";
     this.element._lgController = this;
     this._rect = null;
     this._rectDirty = true;
     this._inViewport = true;
-
     controllerRegistry.add(this);
     attachGlobalStageListeners();
     observeControllerVisibility(this);
-
-    if (typeof ResizeObserver !== 'undefined') {
+    if (typeof ResizeObserver !== "undefined") {
       this._ro = new ResizeObserver(() => {
         this._cachedZIndex = this._computeZIndex();
-        this._cachedRadius = undefined;
+        this._cachedRadius = void 0;
         this._rectDirty = true;
         if (this._inViewport !== false) scheduleStageRedraw();
       });
       this._ro.observe(this.element);
     }
-
-    if (typeof MutationObserver !== 'undefined') {
-      if (this.element.style.backgroundColor && this.element.style.backgroundColor !== 'transparent') {
+    if (typeof MutationObserver !== "undefined") {
+      if (this.element.style.backgroundColor && this.element.style.backgroundColor !== "transparent") {
         this._savedBg = this.element.style.backgroundColor;
         this._tint = parseCssRgba(this._savedBg);
-        this.element.style.backgroundColor = 'transparent';
+        this.element.style.backgroundColor = "transparent";
       }
       this._mo = new MutationObserver(() => {
         this._cachedZIndex = this._computeZIndex();
         if (this.element) {
-          const newAttrTint = this.element.getAttribute('data-lg-tint');
+          const newAttrTint = this.element.getAttribute("data-lg-tint");
           if (newAttrTint) {
             this._savedBg = newAttrTint;
             this._tint = parseCssRgba(newAttrTint);
@@ -134,21 +126,19 @@ export class LiquidGlassController {
       });
       this._mo.observe(this.element, {
         attributes: true,
-        attributeFilter: ['data-lg-tint', 'data-lg-z-index', 'data-lg-shape', 'class']
+        attributeFilter: ["data-lg-tint", "data-lg-z-index", "data-lg-shape", "class"]
       });
     }
-
     this._mounted = true;
     scheduleStageRedraw(true);
   }
-
   _ensureFallbackCanvas() {
     if (this._canvas && this._ctx) return true;
-    if (!this.element || typeof document === 'undefined') return false;
-    this.element.style.overflow = 'hidden';
-    const canvas = document.createElement('canvas');
-    canvas.className = 'lg-lens-canvas';
-    canvas.setAttribute('aria-hidden', 'true');
+    if (!this.element || typeof document === "undefined") return false;
+    this.element.style.overflow = "hidden";
+    const canvas = document.createElement("canvas");
+    canvas.className = "lg-lens-canvas";
+    canvas.setAttribute("aria-hidden", "true");
     canvas.style.cssText = `
       position: absolute;
       inset: 0;
@@ -162,10 +152,9 @@ export class LiquidGlassController {
     `;
     this.element.insertBefore(canvas, this.element.firstChild);
     this._canvas = canvas;
-    this._ctx = canvas.getContext('2d');
+    this._ctx = canvas.getContext("2d");
     return Boolean(this._ctx);
   }
-
   getRect() {
     if (this._isManualPos && this._rect) {
       return this._rect;
@@ -186,13 +175,21 @@ export class LiquidGlassController {
     this._rectDirty = false;
     return this._rect;
   }
-
+  _getRect() {
+    return this.getRect() || {
+      left: 0,
+      top: 0,
+      right: 0,
+      bottom: 0,
+      width: 0,
+      height: 0
+    };
+  }
   invalidateRect() {
     if (!this._isManualPos) {
       this._rectDirty = true;
     }
   }
-
   setRectPosition(x, y) {
     this._isManualPos = true;
     if (!this._rect) {
@@ -205,41 +202,40 @@ export class LiquidGlassController {
       this._rect.bottom = y + this._rect.height;
     }
   }
-
   clearManualPosition() {
     this._isManualPos = false;
     this._rectDirty = true;
   }
-
   setZIndex(z) {
     this._cachedZIndex = z;
     if (this.element && this.element.style.zIndex !== String(z)) {
       this.element.style.zIndex = String(z);
     }
   }
-
   _getRadius() {
     if (!this.element) return 0;
+    if (typeof this.options.borderRadius === "number") return this.options.borderRadius;
     const inlineRad = parseFloat(this.element.style.borderRadius);
     if (!Number.isNaN(inlineRad)) return inlineRad;
-    if (this._cachedRadius !== undefined) return this._cachedRadius;
+    if (this._cachedRadius !== void 0) return this._cachedRadius;
     const computed = window.getComputedStyle(this.element);
     this._cachedRadius = parseFloat(computed.borderRadius) || 0;
     return this._cachedRadius;
   }
-
   _getShape() {
-    if (!this.element) return 'rect';
-    const attrShape = this.element.getAttribute('data-lg-shape');
-    if (attrShape) return attrShape;
+    if (!this.element) return "rect";
+    const attrShape = this.element.getAttribute("data-lg-shape");
+    if (attrShape === "circle" || attrShape === "rect") return attrShape;
     const rad = this._getRadius();
     const r = this.getRect();
-    if (r && Math.abs(r.width - r.height) < 1.0 && Math.abs(rad - r.width * 0.5) < 1.0) {
-      return 'circle';
+    if (r && Math.abs(r.width - r.height) < 1 && Math.abs(rad - r.width * 0.5) < 1) {
+      return "circle";
     }
-    return 'rect';
+    return "rect";
   }
-
+  _getTint() {
+    return this._tint;
+  }
   isTouchingAny(threshold = 40) {
     if (!this.element) return false;
     const myZ = this._cachedZIndex || 20;
@@ -253,61 +249,63 @@ export class LiquidGlassController {
     }
     return false;
   }
-
   update(newOptions = {}) {
     const merged = normalizeOptions({ ...this.options, ...newOptions });
     let lutChanged = false;
     let changed = false;
-
-    if (newOptions.enabled !== undefined && Boolean(newOptions.enabled) !== this.enabled) {
+    if (newOptions.enabled !== void 0 && Boolean(newOptions.enabled) !== this.enabled) {
       this.enabled = Boolean(newOptions.enabled);
       if (this.element) {
         if (!this.enabled && this._savedBg) {
           this.element.style.backgroundColor = this._savedBg;
         } else if (this.enabled) {
-          this.element.style.backgroundColor = 'transparent';
+          this.element.style.backgroundColor = "transparent";
         }
         if (this._canvas) {
-          this._canvas.style.display = this.enabled ? 'block' : 'none';
+          this._canvas.style.display = this.enabled ? "block" : "none";
         }
       }
       changed = true;
     }
-
-    if (newOptions.zIndex !== undefined && newOptions.zIndex !== this.options.zIndex) {
+    if (newOptions.zIndex !== void 0 && newOptions.zIndex !== this.options.zIndex) {
       this.options.zIndex = newOptions.zIndex;
       this._cachedZIndex = this._computeZIndex();
       changed = true;
     }
-
-    for (const key of ['rim', 'ior', 'height', 'frosted', 'fusionDistance', 'dpr', 'domCachePad']) {
+    const keys = [
+      "rim",
+      "ior",
+      "height",
+      "frosted",
+      "fusionDistance",
+      "dpr",
+      "domCachePad"
+    ];
+    for (const key of keys) {
       if (merged[key] !== this.options[key]) {
         this.options[key] = merged[key];
         changed = true;
-        if (key === 'rim' || key === 'ior' || key === 'height' || key === 'dpr') {
+        if (key === "rim" || key === "ior" || key === "height" || key === "dpr") {
           lutChanged = true;
         }
       }
     }
-
     if (lutChanged) {
       this._lut = null;
     }
     this._cachedZIndex = this._computeZIndex();
     this._rectDirty = true;
-    this._cachedRadius = undefined;
+    this._cachedRadius = void 0;
     if (changed) {
       scheduleStageRedraw(true);
     }
   }
-
   refresh() {
     this._rectDirty = true;
-    this._cachedRadius = undefined;
+    this._cachedRadius = void 0;
     this._cachedZIndex = this._computeZIndex();
     scheduleStageRedraw(true);
   }
-
   destroy() {
     unobserveControllerVisibility(this);
     cleanupControllerProxies(this);
@@ -326,9 +324,8 @@ export class LiquidGlassController {
     if (this.element && this._savedBg) {
       this.element.style.backgroundColor = this._savedBg;
     }
-    if (this.element && this._savedShadow !== undefined) {
-      this.element.style.boxShadow =
-        this._savedShadow === DEFAULT_SHADOW ? '' : this._savedShadow;
+    if (this.element && this._savedShadow !== void 0) {
+      this.element.style.boxShadow = this._savedShadow === DEFAULT_SHADOW ? "" : this._savedShadow;
     }
     if (this.element && this.element._lgController === this) {
       delete this.element._lgController;
@@ -337,79 +334,55 @@ export class LiquidGlassController {
     scheduleStageRedraw();
   }
 }
-
-/**
- * Imperative helper to attach Liquid Glass to any DOM selector or HTMLElement
- * @param {string | HTMLElement} target
- * @param {Object} options
- * @returns {LiquidGlassController}
- */
-export function createLiquidGlass(target, options = {}) {
-  const el = typeof target === 'string' ? document.querySelector(target) : target;
+function createLiquidGlass(target, options = {}) {
+  const el = typeof target === "string" ? document.querySelector(target) : target;
   return new LiquidGlassController(el, options);
 }
-
 function readAttrOptions(el, defaults = {}) {
   const opts = { ...defaults };
   const map = {
-    'data-lg-rim': 'rim',
-    'data-lg-ior': 'ior',
-    'data-lg-height': 'height',
-    'data-lg-frosted': 'frosted',
-    'data-lg-fusion-distance': 'fusionDistance',
-    'data-lg-z-index': 'zIndex',
-    'data-lg-dpr': 'dpr',
-    'data-lg-dom-cache-pad': 'domCachePad'
+    "data-lg-rim": "rim",
+    "data-lg-ior": "ior",
+    "data-lg-height": "height",
+    "data-lg-frosted": "frosted",
+    "data-lg-fusion-distance": "fusionDistance",
+    "data-lg-z-index": "zIndex",
+    "data-lg-dpr": "dpr",
+    "data-lg-dom-cache-pad": "domCachePad"
   };
   for (const attr in map) {
     const val = el.getAttribute(attr);
-    if (val !== null && val !== '') {
+    if (val !== null && val !== "") {
       const num = parseFloat(val);
       if (!Number.isNaN(num)) opts[map[attr]] = num;
     }
   }
-  const enabledAttr = el.getAttribute('data-lg-enabled');
-  if (enabledAttr === 'false') opts.enabled = false;
-  else if (enabledAttr === 'true') opts.enabled = true;
+  const enabledAttr = el.getAttribute("data-lg-enabled");
+  if (enabledAttr === "false") opts.enabled = false;
+  else if (enabledAttr === "true") opts.enabled = true;
   return opts;
 }
-
-/**
- * Automatically attaches LiquidGlassController to all existing and future
- * DOM elements matching the selector (default: '[data-liquid-glass], .liquid-glass').
- * Returns a cleanup function that disconnects the observer and destroys mounted controllers.
- *
- * @param {string | Object} [selectorOrOptions]
- * @param {Object} [defaultOptions]
- * @returns {() => void}
- */
-export function autoMount(selectorOrOptions = '[data-liquid-glass], .liquid-glass', defaultOptions = {}) {
-  if (typeof document === 'undefined') return () => {};
-  const selector =
-    typeof selectorOrOptions === 'string'
-      ? selectorOrOptions
-      : selectorOrOptions.selector || '[data-liquid-glass], .liquid-glass';
-  const baseOpts =
-    typeof selectorOrOptions === 'object' && selectorOrOptions !== null
-      ? selectorOrOptions
-      : defaultOptions;
-
-  const mounted = new Set();
-
+function autoMount(selectorOrOptions = "[data-liquid-glass], .liquid-glass", defaultOptions = {}) {
+  if (typeof document === "undefined") return () => {
+  };
+  const selector = typeof selectorOrOptions === "string" ? selectorOrOptions : selectorOrOptions.selector || "[data-liquid-glass], .liquid-glass";
+  const baseOpts = typeof selectorOrOptions === "object" && selectorOrOptions !== null ? selectorOrOptions : defaultOptions;
+  const mounted = /* @__PURE__ */ new Set();
   const attachEl = (el) => {
-    if (!el || el.nodeType !== 1 || el._lgController) return;
-    const ctrl = new LiquidGlassController(el, readAttrOptions(el, baseOpts));
+    const managed = el;
+    if (!managed || managed.nodeType !== 1 || managed._lgController) return;
+    const ctrl = new LiquidGlassController(managed, readAttrOptions(managed, baseOpts));
     mounted.add(ctrl);
   };
-
   const detachTree = (node) => {
-    if (!node || node.nodeType !== 1) return;
-    if (node._lgController && mounted.has(node._lgController)) {
-      mounted.delete(node._lgController);
-      node._lgController.destroy();
+    const managed = node;
+    if (!managed || managed.nodeType !== 1) return;
+    if (managed._lgController && mounted.has(managed._lgController)) {
+      mounted.delete(managed._lgController);
+      managed._lgController.destroy();
     }
-    if (node.querySelectorAll) {
-      const children = node.querySelectorAll(selector);
+    if (managed.querySelectorAll) {
+      const children = managed.querySelectorAll(selector);
       for (let i = 0; i < children.length; i++) {
         const c = children[i];
         if (c._lgController && mounted.has(c._lgController)) {
@@ -419,12 +392,10 @@ export function autoMount(selectorOrOptions = '[data-liquid-glass], .liquid-glas
       }
     }
   };
-
   const initial = document.querySelectorAll(selector);
   for (let i = 0; i < initial.length; i++) attachEl(initial[i]);
-
   let mo = null;
-  if (typeof MutationObserver !== 'undefined' && document.body) {
+  if (typeof MutationObserver !== "undefined" && document.body) {
     mo = new MutationObserver((mutations) => {
       for (let m = 0; m < mutations.length; m++) {
         const mut = mutations[m];
@@ -444,10 +415,15 @@ export function autoMount(selectorOrOptions = '[data-liquid-glass], .liquid-glas
     });
     mo.observe(document.body, { childList: true, subtree: true });
   }
-
   return () => {
     if (mo) mo.disconnect();
     for (const ctrl of mounted) ctrl.destroy();
     mounted.clear();
   };
 }
+export {
+  DEFAULT_SHADOW,
+  LiquidGlassController,
+  autoMount,
+  createLiquidGlass
+};

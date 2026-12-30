@@ -1,28 +1,45 @@
-/**
- * WebGL GLSL ES 1.00 Shaders
- * Mobile-compliant, Dual-Kawase Down/Up filters,
- * Analytical SDF + Dual-Number Gradient + Maslov LogSumExp Smooth Union,
- * and LUT-protected optical refraction compositor.
- */
-
-const MAX_CLUSTER_ELEMENTS = exports.MAX_CLUSTER_ELEMENTS = 24;
-
-const VS_SOURCE = exports.VS_SOURCE = `attribute vec2 a_pos; varying vec2 v_uv; void main(){ v_uv=a_pos*0.5+0.5; gl_Position=vec4(a_pos,0.0,1.0); }`;
-
-const DOWNSAMPLE_FS = exports.DOWNSAMPLE_FS = `#ifdef GL_FRAGMENT_PRECISION_HIGH
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
+var __copyProps = (to, from, except, desc) => {
+  if (from && typeof from === "object" || typeof from === "function") {
+    for (let key of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key) && key !== except)
+        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+  }
+  return to;
+};
+var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+var stdin_exports = {};
+__export(stdin_exports, {
+  DOWNSAMPLE_FS: () => DOWNSAMPLE_FS,
+  FS_SOURCE: () => FS_SOURCE,
+  FS_SOURCE_FUSED: () => FS_SOURCE_FUSED,
+  FS_SOURCE_UNFUSED: () => FS_SOURCE_UNFUSED,
+  MAX_CLUSTER_ELEMENTS: () => MAX_CLUSTER_ELEMENTS,
+  SEPARABLE_BLUR_FS: () => SEPARABLE_BLUR_FS,
+  VS_SOURCE: () => VS_SOURCE
+});
+module.exports = __toCommonJS(stdin_exports);
+const MAX_CLUSTER_ELEMENTS = 24;
+const VS_SOURCE = `attribute vec2 a_pos; varying vec2 v_uv; void main(){ v_uv=a_pos*0.5+0.5; gl_Position=vec4(a_pos,0.0,1.0); }`;
+const DOWNSAMPLE_FS = `#ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
 #else
 precision mediump float;
 #endif
 varying vec2 v_uv; uniform sampler2D u_image; uniform vec2 u_halfPixel; void main(){ mediump vec4 sum=texture2D(u_image,v_uv-u_halfPixel); sum+=texture2D(u_image,v_uv+vec2(u_halfPixel.x,-u_halfPixel.y)); sum+=texture2D(u_image,v_uv+vec2(-u_halfPixel.x,u_halfPixel.y)); sum+=texture2D(u_image,v_uv+u_halfPixel); gl_FragColor=sum*0.25; }`;
-
-const SEPARABLE_BLUR_FS = exports.SEPARABLE_BLUR_FS = `#ifdef GL_FRAGMENT_PRECISION_HIGH
+const SEPARABLE_BLUR_FS = `#ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
 #else
 precision mediump float;
 #endif
 varying vec2 v_uv; uniform sampler2D u_image; uniform vec2 u_dir; uniform vec4 u_k0; uniform vec4 u_k1; uniform vec4 u_k2; uniform vec4 u_k3; void main(){ mediump vec4 sum=texture2D(u_image,v_uv)*u_k0.y; vec2 o1=u_dir*u_k0.z; vec2 o2=u_dir*u_k1.x; vec2 o3=u_dir*u_k1.z; vec2 o4=u_dir*u_k2.x; vec2 o5=u_dir*u_k2.z; vec2 o6=u_dir*u_k3.x; vec2 o7=u_dir*u_k3.z; sum+=(texture2D(u_image,clamp(v_uv+o1,0.0,1.0))+texture2D(u_image,clamp(v_uv-o1,0.0,1.0)))*u_k0.w; sum+=(texture2D(u_image,clamp(v_uv+o2,0.0,1.0))+texture2D(u_image,clamp(v_uv-o2,0.0,1.0)))*u_k1.y; sum+=(texture2D(u_image,clamp(v_uv+o3,0.0,1.0))+texture2D(u_image,clamp(v_uv-o3,0.0,1.0)))*u_k1.w; sum+=(texture2D(u_image,clamp(v_uv+o4,0.0,1.0))+texture2D(u_image,clamp(v_uv-o4,0.0,1.0)))*u_k2.y; sum+=(texture2D(u_image,clamp(v_uv+o5,0.0,1.0))+texture2D(u_image,clamp(v_uv-o5,0.0,1.0)))*u_k2.w; sum+=(texture2D(u_image,clamp(v_uv+o6,0.0,1.0))+texture2D(u_image,clamp(v_uv-o6,0.0,1.0)))*u_k3.y; sum+=(texture2D(u_image,clamp(v_uv+o7,0.0,1.0))+texture2D(u_image,clamp(v_uv-o7,0.0,1.0)))*u_k3.w; gl_FragColor=sum; }`;
-
 function buildMainFragmentShader({ fused = true } = {}) {
   const header = `#ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
@@ -33,7 +50,6 @@ precision mediump float;
 #define MAX_ELEMENTS ${MAX_CLUSTER_ELEMENTS}
 
 varying vec2 v_uv;`;
-
   const uniforms = `
 uniform vec2 u_resolution;
 uniform vec2 u_areaOrigin;
@@ -54,9 +70,7 @@ uniform float u_hasFusedElements;
 uniform vec4 u_rects[MAX_ELEMENTS];
 uniform vec4 u_params[MAX_ELEMENTS]; // x: rad, y: isCircle, z: fused
 uniform vec4 u_tints[MAX_ELEMENTS];`;
-
-  const evalSceneBody = fused
-    ? `  if (u_hasFusedElements < 0.5 || count == 1 || u_fusionSpan <= 0.001) {
+  const evalSceneBody = fused ? `  if (u_hasFusedElements < 0.5 || count == 1 || u_fusionSpan <= 0.001) {
     for (int i = 1; i < MAX_ELEMENTS; i++) {
       if (i >= count) break;
       vec3 cur = evalElementGrad(p, u_rects[i], u_params[i].x);
@@ -76,8 +90,7 @@ uniform vec4 u_tints[MAX_ELEMENTS];`;
       grad = mix(cur.yz, grad, blend);
       tint = mix(u_tints[i], tint, blend);
     }
-  }`
-    : `  for (int i = 1; i < MAX_ELEMENTS; i++) {
+  }` : `  for (int i = 1; i < MAX_ELEMENTS; i++) {
     if (i >= count) break;
     vec3 cur = evalElementGrad(p, u_rects[i], u_params[i].x);
     if (cur.x < d) {
@@ -86,11 +99,9 @@ uniform vec4 u_tints[MAX_ELEMENTS];`;
       tint = u_tints[i];
     }
   }`;
-
-  const emptyOut = 'discard;';
-  const shadowOut = 'gl_FragColor = shadow; return;';
+  const emptyOut = "discard;";
+  const shadowOut = "gl_FragColor = shadow; return;";
   const finalStage = `vec2 baseP=p+offset; vec2 uvG=baseP/u_stageResolution; vec2 uvR=(p+offset*(1.0+disp))/u_stageResolution; vec2 uvB=(p+offset*(1.0-disp))/u_stageResolution; mediump vec4 gSample=texture2D(u_source,clamp(uvG,0.0,1.0)); mediump vec3 sharpCol; if(disp>0.0001){ sharpCol=vec3( texture2D(u_source,clamp(uvR,0.0,1.0)).r, gSample.g, texture2D(u_source,clamp(uvB,0.0,1.0)).b ); }else{ sharpCol=gSample.rgb; } mediump vec3 bgCol; if(u_frosted>0.001){ mediump vec3 blurCol; if(disp>0.0001){ blurCol=vec3( texture2D(u_blur,clamp(uvR,0.0,1.0)).r, texture2D(u_blur,clamp(uvG,0.0,1.0)).g, texture2D(u_blur,clamp(uvB,0.0,1.0)).b ); }else{ blurCol=texture2D(u_blur,clamp(uvG,0.0,1.0)).rgb; } bgCol=mix(sharpCol,blurCol,clamp(u_frosted,0.0,1.0)); }else{ bgCol=sharpCol; } mediump float outAlpha=edgeAlpha*max(gSample.a,clamp(activeTintA+dot(highlightCol,vec3(0.333)),0.0,1.0))*innerFeather; mediump float clearMode=1.0-step(0.001,u_frosted); mediump vec3 opticalTrans=bgCol*mix(vec3(1.0),mTint.rgb,activeTintA*0.85)+mTint.rgb*(activeTintA*0.15); mediump vec3 frostedMix=bgCol*invTA+mTint.rgb*activeTintA; mediump vec3 finalRgb=mix(frostedMix,opticalTrans,clearMode)+highlightCol; mediump vec3 clampedRgb=clamp(finalRgb,0.0,1.0); gl_FragColor=vec4(clampedRgb*outAlpha,outAlpha);`;
-
   return `${header}
 ${uniforms}
 
@@ -226,7 +237,6 @@ ${finalStage}
 }
 `;
 }
-
-const FS_SOURCE = exports.FS_SOURCE = buildMainFragmentShader({ fused: true });
-const FS_SOURCE_UNFUSED = exports.FS_SOURCE_UNFUSED = buildMainFragmentShader({ fused: false });
-const FS_SOURCE_FUSED = exports.FS_SOURCE_FUSED = FS_SOURCE;
+const FS_SOURCE = buildMainFragmentShader({ fused: true });
+const FS_SOURCE_UNFUSED = buildMainFragmentShader({ fused: false });
+const FS_SOURCE_FUSED = FS_SOURCE;
