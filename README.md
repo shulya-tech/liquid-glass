@@ -5,7 +5,7 @@
 [![GitHub Repo](https://img.shields.io/badge/GitHub-shulya--tech%2Fliquid--glass-181717?style=flat-square&logo=github)](https://github.com/shulya-tech/liquid-glass)
 [![GPU Accelerated](https://img.shields.io/badge/Engine-Screen--Space%20WebGL%20%2B%20Canvas%20Fallback-30d158?style=flat-square)](#why-shulyaliquid-glass)
 [![Frameworks](https://img.shields.io/badge/Frameworks-React%20%7C%20Vue%20%7C%20Svelte%20%7C%20Angular%20%7C%20Solid-af52de?style=flat-square)](#framework-integrations)
-[![License: MIT](https://img.shields.io/badge/License-MIT-black?style=flat-square)](https://github.com/shulya-tech/liquid-glass/blob/main/LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-black?style=flat-square)](https://github.com/shulya-tech/liquid-glass/blob/main/LICENSE)
 
 **`@shulya/liquid-glass`** is an ultra-fast, hardware-accelerated optical liquid glass engine for modern web applications. Turn any HTML container, card, navigation bar, modal, or interactive element into realistic, refractive **Liquid Glass** with real-time controls over **`rim`**, **`ior`**, **`height`**, **`frosted`**, and organic **`fusionDistance`** (liquid surface merging across shared `zIndex` layers).
 
@@ -406,4 +406,4 @@ The library includes pre-computed empirical lookup tables located in:
 
 ## License
 
-MIT © [Shulya LLC](https://github.com/shulya-tech)
+Apache-2.0 © [Shulya LLC](https://github.com/shulya-tech)

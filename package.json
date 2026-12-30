@@ -1,6 +1,6 @@
 {
   "name": "@shulya/liquid-glass",
-  "version": "1.1.12",
+  "version": "1.1.13",
   "description": "High-performance, hardware-accelerated Liquid Glass optical UI engine with Screen-Space WebGL and empirical LUT 2D canvas fallback for React, Vue, Svelte, Angular, SolidJS, and Vanilla JS.",
   "author": "Shulya (https://shulya.tech)",
   "homepage": "https://liquid.shulya.tech",
@@ -109,7 +109,7 @@
     }
   },
   "sideEffects": false,
-  "license": "MIT",
+  "license": "Apache-2.0",
   "devDependencies": {
     "@types/react": "^19.3.4",
     "esbuild": "^0.28.2",
